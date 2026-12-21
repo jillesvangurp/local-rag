@@ -51,6 +51,7 @@ To use a different port, set `PORT` when starting News Agent and when generating
 ### Reading and research
 
 - Choose **Match system**, **Light**, or **Dark** from the appearance icon beside News Agent. The browser remembers this setting.
+- **Never miss** counts unread items from priority 5 sources. If your filters find none there, the reader shows matching stories from **For you** across all priorities. Your filters and saved minimum stay in place. Choose **All** to return to the full list if you only filtered by type.
 - Click **News** for reporting from news publishers. Switch to **Opinion** for commentary or **All** for everything from those publishers. **Articles** includes short blog posts, essays, reviews and long reads. The other sidebar groups open on All.
 - YouTube Shorts are excluded, including previously imported clips. The reader recognizes YouTube Shorts links and explicit `#shorts`, `#ytshorts` or `#youtubeshorts` tags on watch and share links. It does not need to fetch individual video pages.
 - Use **Group** on a source page, in the article sidebar or in **Manage sources** to move a subscription. Each choice applies to existing and future items and stays in place until you change it or select **Automatic**. Moving a feed to Blogs keeps its posts out of the News tab. The source page still shows every type.

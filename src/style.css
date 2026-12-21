@@ -383,6 +383,11 @@ kbd {
   margin-bottom: 7px;
   gap: 17px;
 }
+.fixed-priority {
+  color: var(--green);
+  font-size: 13px;
+  white-space: nowrap;
+}
 .sort label {
   position: relative;
   font-size: 13px;
@@ -628,6 +633,16 @@ article {
   gap: 18px;
   padding: 40px 10px;
   text-align: center;
+}
+.priority-fallback {
+  justify-content: space-between;
+  padding: 12px 0;
+  color: var(--soft);
+  font-size: 14px;
+}
+.priority-fallback button {
+  color: var(--green);
+  font-weight: 600;
 }
 .empty > svg {
   width: 42px;

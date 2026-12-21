@@ -80,6 +80,7 @@ export function TagFilter({
 }) {
   const [expanded, toggle] = useState(false)
   const [query, search] = useState('')
+  const fixed = filter.view === 'quiet'
   const [level, setLevel] = useState(filter.minPriority || 1)
   useEffect(() => setLevel(filter.minPriority || 1), [filter.minPriority])
   const active = [...(filter.tags || []), ...(filter.excludeTags || [])]
@@ -115,10 +116,12 @@ export function TagFilter({
               #{t.name}
             </button>
           ))}
-        {(active.length > 0 || level > 1) && (
+        {(active.length > 0 || (!fixed && level > 1)) && (
           <button
             className="clear"
-            onClick={() => go({ ...filter, tags: [], excludeTags: [], minPriority: 1 })}
+            onClick={() =>
+              go({ ...filter, tags: [], excludeTags: [], minPriority: fixed ? filter.minPriority : 1 })
+            }
           >
             Clear filters
           </button>
@@ -150,19 +153,21 @@ export function TagFilter({
               Exclude
             </button>
           </form>
-          <label>
-            Minimum priority <b>{level}</b>
-            <input
-              aria-label="Minimum source priority slider"
-              type="range"
-              min="1"
-              max="5"
-              value={level}
-              onChange={(e) => setLevel(+e.target.value)}
-              onPointerUp={(e) => go({ ...filter, minPriority: +e.currentTarget.value })}
-              onKeyUp={(e) => go({ ...filter, minPriority: +e.currentTarget.value })}
-            />
-          </label>
+          {!fixed && (
+            <label>
+              Minimum priority <b>{level}</b>
+              <input
+                aria-label="Minimum source priority slider"
+                type="range"
+                min="1"
+                max="5"
+                value={level}
+                onChange={(e) => setLevel(+e.target.value)}
+                onPointerUp={(e) => go({ ...filter, minPriority: +e.currentTarget.value })}
+                onKeyUp={(e) => go({ ...filter, minPriority: +e.currentTarget.value })}
+              />
+            </label>
+          )}
           <div className="tagline">
             {matches.map((t) => (
               <div key={t.name} className="token">

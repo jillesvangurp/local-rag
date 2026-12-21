@@ -75,12 +75,12 @@ import {
 } from './panels.tsx'
 const NewsMap = lazy(() => import('./news-map.tsx'))
 const nav = [
+  ['all', 'All stories', Layers],
   ['home', 'For you', Newspaper],
   ['quiet', 'Never miss', Star],
   ['queue', 'Reading queue', Inbox],
   ['discover', 'Discover', Compass],
   ['saved', 'Saved', Bookmark],
-  ['all', 'All stories', Layers],
   ['history', 'History', History],
   ['skipped', 'Skipped', SkipForward],
 ] as const
@@ -118,6 +118,27 @@ function Byline({ s }: { s: Card }) {
     </div>
   )
 }
+async function firstPage(filter: Filter) {
+  const page = await tool<Page>('browse', filter)
+  if (page.stories.length || filter.view !== 'quiet') return page
+  // Leave the unfiltered inbox empty when the reader has caught up.
+  const filtered =
+    filter.category ||
+    filter.tags?.length ||
+    filter.excludeTags?.length ||
+    filter.language ||
+    filter.minSeconds ||
+    filter.maxSeconds ||
+    filter.minScores ||
+    filter.maxScores ||
+    filter.resume ||
+    filter.annotated
+  if (!filtered) return page
+  const fallback: Filter = { ...filter, view: 'home', minPriority: 1 }
+  const broader = await tool<Page>('browse', fallback)
+  return broader.stories.length ? { ...broader, fallback } : page
+}
+
 function App() {
   const [offline, disconnected] = useState(false)
   const [place, locate] = useState<Place | undefined>(() =>
@@ -133,7 +154,11 @@ function App() {
     view: 'home',
     minPriority: Number(localStorage.getItem('minimum')) || 1,
   })
-  const [page, show] = useState<Page & { offset: number }>({ stories: [], more: false, offset: 0 })
+  const [page, show] = useState<Page & { offset: number; fallback?: Filter }>({
+    stories: [],
+    more: false,
+    offset: 0,
+  })
   const [suggestions, suggest] = useState<Suggestion[]>([])
   const [query, search] = useState('')
   const [newCount, setNewCount] = useState(0)
@@ -231,7 +256,7 @@ function App() {
     setPaging('idle')
     Promise.all([
       tool<Library>('library', { limit: 5000 }),
-      tool<Page>('browse', filter),
+      firstPage(filter),
       filter.view === 'discover' ? tool<Suggestion[]>('discover_sources') : [],
     ])
       .then(([l, p, d]) => {
@@ -276,13 +301,14 @@ function App() {
         if (!active || !entry.isIntersecting) return
         observer.disconnect()
         setPaging('loading')
-        tool<Page>('browse', { ...filter, offset: page.offset })
+        tool<Page>('browse', { ...(page.fallback ?? filter), offset: page.offset })
           .then((next) => {
             if (!active) return
             show((old) => {
               // Rankings can shift between requests. Count all results but render each story once.
               const seen = new Set(old.stories.map((story) => story.id))
               return {
+                ...old,
                 stories: [...old.stories, ...next.stories.filter((story) => !seen.has(story.id))],
                 offset: old.offset + next.stories.length,
                 more: next.more && next.stories.length > 0,
@@ -301,7 +327,7 @@ function App() {
       active = false
       observer.disconnect()
     }
-  }, [filter, revision, place, current, loading, pagingFailed, page.more, page.offset])
+  }, [filter, revision, place, current, loading, pagingFailed, page.more, page.offset, page.fallback])
   useEffect(() => {
     if (!lib) return
     const check = async () => {
@@ -934,6 +960,8 @@ function App() {
           nav={navigation}
         />
       )
+    const neverMiss = filter.view === 'quiet'
+    const needsSources = neverMiss && !lib?.sources.some((s) => s.priority === 5)
     const order = filter.latest
       ? 'latest'
       : filter.oldest || filter.view === 'queue'
@@ -1087,27 +1115,33 @@ function App() {
             })}
           </div>
           <div className="sort">
-            <label className={(filter.minPriority || 1) > 1 ? 'minimum active' : 'minimum'}>
-              <span>
-                {filter.minPriority === 5
-                  ? '5 only'
-                  : (filter.minPriority || 1) > 1
-                    ? 'Priority ' + filter.minPriority + '+'
-                    : 'All priorities'}
-                <ChevronDown />
+            {neverMiss ? (
+              <span className="fixed-priority">
+                {!loading && page.fallback ? 'All priorities' : 'Priority 5 only'}
               </span>
-              <select
-                aria-label="Minimum priority"
-                value={filter.minPriority || 1}
-                onChange={(e) => go({ ...filter, minPriority: +e.target.value })}
-              >
-                <option value="1">All priorities</option>
-                <option value="2">2 and up</option>
-                <option value="3">3 and up</option>
-                <option value="4">4 and up</option>
-                <option value="5">5 only</option>
-              </select>
-            </label>
+            ) : (
+              <label className={(filter.minPriority || 1) > 1 ? 'minimum active' : 'minimum'}>
+                <span>
+                  {filter.minPriority === 5
+                    ? '5 only'
+                    : (filter.minPriority || 1) > 1
+                      ? 'Priority ' + filter.minPriority + '+'
+                      : 'All priorities'}
+                  <ChevronDown />
+                </span>
+                <select
+                  aria-label="Minimum priority"
+                  value={filter.minPriority || 1}
+                  onChange={(e) => go({ ...filter, minPriority: +e.target.value })}
+                >
+                  <option value="1">All priorities</option>
+                  <option value="2">2 and up</option>
+                  <option value="3">3 and up</option>
+                  <option value="4">4 and up</option>
+                  <option value="5">5 only</option>
+                </select>
+              </label>
+            )}
             {!['history', 'skipped'].includes(filter.view || '') && !filter.query && (
               <label>
                 <span>
@@ -1177,7 +1211,7 @@ function App() {
             <h2>
               {!lib?.total
                 ? 'Start your reading list'
-                : filter.view === 'quiet' && !lib?.sources.some((s) => s.priority === 5)
+                : needsSources
                   ? 'Choose your must-reads'
                   : filter.category ||
                       filter.tags?.length ||
@@ -1187,14 +1221,18 @@ function App() {
                     ? 'No results'
                     : 'You’re caught up'}
             </h2>
-            {filter.view === 'quiet' && !lib?.sources.some((s) => s.priority === 5) ? (
+            {needsSources ? (
               <>
                 <p>Set a source to 5 to see every unread item here.</p>
                 <button className="outline" onClick={() => popup('sources')}>
                   Manage sources
                 </button>
               </>
-            ) : (filter.minPriority || 1) > 1 ? (
+            ) : neverMiss && lib?.quiet ? (
+              <button className="outline" onClick={() => go({ view: 'quiet' })}>
+                Show all {lib.quiet} unread
+              </button>
+            ) : !neverMiss && (filter.minPriority || 1) > 1 ? (
               <button className="outline" onClick={() => go({ ...filter, minPriority: 1 })}>
                 Show all priorities
               </button>
@@ -1223,6 +1261,16 @@ function App() {
           </div>
         ) : (
           <div className={compact ? 'compact' : ''}>
+            {page.fallback && (
+              <div className="priority-fallback inline wrap" role="status">
+                <span>No matches at priority 5. Showing matching stories from For you.</span>
+                {!!lib?.quiet && (
+                  <button onClick={() => go({ view: 'quiet' })}>
+                    Show all {lib.quiet} in Never miss
+                  </button>
+                )}
+              </div>
+            )}
             {page.stories.map((s, i) => {
               const row = storyRow(s, home && !compact && i === 0 && s.image)
               return s.posts.length ? (
