@@ -15,7 +15,6 @@
   margin: 22px 0 8px;
 }
 .desk-controls,
-.advanced,
 .interest,
 .working {
   display: flex;
@@ -191,19 +190,10 @@
   overflow: auto;
 }
 .advanced {
-  align-items: flex-start;
-  justify-content: space-between;
   margin: -12px 0 20px;
-}
-.advanced .token {
-  margin-top: 5px;
 }
 .extra {
   margin: 0 0 15px;
-}
-.advanced .extra {
-  margin: 0;
-  flex: 1;
 }
 @media (max-width: 860px) {
   .desk-entry strong {
@@ -214,9 +204,6 @@
   }
   .desk-controls {
     gap: 7px;
-  }
-  .advanced .extra[open] {
-    min-width: 100%;
   }
   .tabs {
     overflow-x: auto;
@@ -235,8 +222,7 @@
   white-space: pre-wrap;
   font: 19px/1.76 var(--serif);
 }
-.desk button.token.chosen,
-.advanced button.chosen {
+.desk button.token.chosen {
   color: var(--paper);
   background: var(--green);
 }

@@ -22,6 +22,18 @@ export async function request<T>(url: string, body?: object): Promise<T> {
 export function tool<T>(name: string, args: object = {}) {
   return request<T>('tool/' + name, args)
 }
+export const newsSections = {
+  world: 'World & politics',
+  technology: 'Technology',
+  local: 'Local',
+  other: 'Other news',
+}
+export const sourceSections = {
+  mixed: 'Mixed',
+  technology: newsSections.technology,
+  world: newsSections.world,
+  other: newsSections.other,
+}
 export const types: Record<string, string> = {
   news: 'News',
   opinion: 'Opinion',

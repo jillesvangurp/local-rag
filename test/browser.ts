@@ -22,7 +22,7 @@ run(
 )
 ingest(
   1,
-  [1, 2, 3].map((n) => ({
+  Array.from({ length: 63 }, (_, i) => i + 1).map((n) => ({
     title: 'Dispatch ' + n,
     url: 'https://example.org/' + n,
     excerpt: 'A detailed and interesting report, number ' + n,
@@ -32,6 +32,14 @@ ingest(
   })),
 )
 run("update stories set body='A detailed article in this issue',extracted=?,summary=excerpt", Date.now())
+run(
+  'update stories set geography=?,tags=? where id<=2',
+  JSON.stringify({ scope: 'other', eventLocation: 'Paris, France', places: ['Italy', 'Spain'] }),
+  JSON.stringify(['transport']),
+)
+run("update sources set newsroom='United States' where id=1")
+// Leave three unread stories and enough archive entries to cross two page boundaries.
+run('update stories set skipped=? where id > 3', Date.now())
 db.close()
 const PORT = String(42000 + Math.floor(Math.random() * 9000))
 const server = spawn(process.execPath, ['server/index.ts'], {
@@ -118,8 +126,110 @@ try {
     await page.locator('.shelf').getByTitle('Sample').click()
     const group = page.getByLabel('Source group for Sample')
     await group.selectOption('News')
+    const section = page.getByLabel('News section for Sample')
+    await section.selectOption('technology')
+    await rows.first().getByText('Technology', { exact: true }).waitFor()
+    await page.getByTitle('Browse News').click()
+    await page.locator('.news-filters').getByText('Technology').click()
+    await rows.nth(2).getByText('Technology', { exact: true }).waitFor()
+    await page.locator('.news-filters').getByText('Other news').click()
+    await page.getByText('No results').waitFor()
+    await page.locator('nav').getByText('Newspaper').click()
+    await page
+      .locator('.newspaper section')
+      .filter({ hasText: 'Technology' })
+      .locator('.headline')
+      .first()
+      .waitFor()
+    await page.getByTitle('Manage sources').click()
+    assert.equal(await section.inputValue(), 'technology')
+    await section.selectOption('auto')
+    await section
+      .locator('option:checked')
+      .filter({ hasText: 'Auto · Mixed' })
+      .waitFor({ state: 'attached' })
+    await page.keyboard.press('Escape')
+    await page.locator('.newspaper .banner').waitFor()
     await page.getByTitle('Browse News').click()
     await page.locator('.tabs button.chosen').getByText('News').waitFor()
+    await page.locator('.news-filters').getByText('Manage areas').click()
+    await page.getByLabel('Area name').fill('Central Valley')
+    await page.getByText('Linked news sources', { exact: false }).click()
+    await page.getByRole('checkbox', { name: 'Sample' }).check()
+    await page.getByRole('button', { name: 'Add area', exact: true }).click()
+    await page.getByLabel('Edit Central Valley').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.news-filters').getByText('Central Valley').click()
+    await rows.nth(2).waitFor()
+    await page.locator('.news-filters').getByText('World & politics').click()
+    await page.getByText('No results').waitFor()
+    await page.locator('nav').getByText('Newspaper').click()
+    await page.locator('.newspaper h2').filter({ hasText: 'Central Valley' }).waitFor()
+    await page.locator('.newspaper .headline').first().waitFor()
+    await page.locator('.newspaper').getByText('Manage areas').click()
+    await page.getByRole('button', { name: 'Remove Central Valley' }).click()
+    await page.getByLabel('Edit Central Valley').waitFor({ state: 'hidden' })
+    await page.keyboard.press('Escape')
+    const banner = page.locator('.banner strong')
+    const headline = await banner.innerText()
+    await banner.click()
+    await page.getByText('A detailed article in this issue').waitFor()
+    await page.getByText('Back to Newspaper').click()
+    assert.equal(await banner.innerText(), headline)
+    await page.locator('.newspaper').getByText('Regenerate').click()
+    await page.waitForFunction(
+      (title) =>
+        document.querySelector<HTMLElement>('.banner strong')?.innerText !== title &&
+        !!document.querySelector('.banner'),
+      headline,
+    )
+    await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    await page.getByTitle('Mark unread', { exact: true }).first().click()
+    let tileRequests = 0
+    await page.route('https://tile.openstreetmap.org/**', (route) => {
+      tileRequests++
+      return route.abort()
+    })
+    await page.locator('nav').getByText('News Map', { exact: true }).click()
+    await page.locator('.news-country').first().waitFor({ state: 'attached' })
+    assert.ok(
+      await page
+        .locator('.map-canvas .leaflet-overlay-pane svg')
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().width > 300),
+    )
+    await page.getByText('2 of 3 reports mapped').waitFor()
+    await page.locator('.news-pin').first().click()
+    await page.locator('.map-results').getByText('Paris, France · 2').waitFor()
+    await page.getByLabel('Clear place selection').click()
+    await page.getByRole('button', { name: 'Affected places' }).click()
+    await page.locator('.map-links').first().getByText('Spain').waitFor()
+    await page.getByRole('button', { name: '24 hours' }).click()
+    const time = page.getByLabel('End of 24-hour window')
+    await time.press('Home')
+    await page.getByText('0 of 0 reports mapped').waitFor()
+    await page.getByLabel('Play timeline').click()
+    await page.getByLabel('Pause timeline').click()
+    await time.press('End')
+    await page.getByText('2 of 3 reports mapped').waitFor()
+    await page.locator('.map-layers').getByText('Publishers').click()
+    await page.getByText('3 of 3 reports mapped').waitFor()
+    await page.getByText('Edit publisher locations').click()
+    await page.getByLabel('Publisher location', { exact: true }).fill('Amsterdam, Netherlands')
+    await page.getByText('Save location', { exact: true }).click()
+    await page.locator('.map-links').first().getByText('Amsterdam, Netherlands').waitFor()
+    await page.getByLabel('Search map').fill('Dispatch 2')
+    await page.getByText('1 of 1 reports mapped').waitFor()
+    await page.locator('.map-report').click()
+    await page.getByText('Back to News Map').waitFor()
+    await page.getByText('A detailed article in this issue').waitFor()
+    await page.getByText('Back to News Map').click()
+    await page.locator('.map-report').getByText(/Read/).waitFor()
+    assert.equal(await page.getByLabel('Search map').inputValue(), 'Dispatch 2')
+    assert.equal(tileRequests, 0)
+    await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    await page.getByTitle('Mark unread', { exact: true }).first().click()
+    await page.getByTitle('Browse News').click()
     await page.locator('.tabs').getByText('Opinion').click()
     await page.getByText('No results').waitFor()
     await page.locator('.shelf [aria-expanded=false]').first().click()
@@ -127,6 +237,8 @@ try {
     assert.equal(await group.inputValue(), 'News')
     await group.selectOption('Blogs')
     await page.getByTitle('Browse Blogs').waitFor()
+    await page.locator('.source-topics').getByText('#transport · 2').click()
+    await page.getByText('Clear filters').click()
     await page.getByLabel('Add source tag').fill('Science')
     await page.getByLabel('Add source tag').press('Enter')
     await page.getByRole('button', { name: 'Remove tag science' }).waitFor()
@@ -216,10 +328,70 @@ try {
     await page.getByText('Back to Saved').click()
     await page.getByText('Sync offline copy').click()
     await page.getByText(/Saved for offline reading/).waitFor()
+
+    const offsets: number[] = []
+    await page.route('**/api/tool/browse', (route) => {
+      const { view, offset = 0 } = route.request().postDataJSON()
+      if (view === 'all') {
+        offsets.push(offset)
+        if (offset === 30 && offsets.length === 2)
+          return route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } })
+      }
+      return route.continue()
+    })
+    await page.locator('nav>button').filter({ hasText: 'All stories' }).click()
+    await rows.nth(29).waitFor()
+    assert.equal(await page.getByRole('button', { name: /Load more|Endless/ }).count(), 0)
+    await rows.last().scrollIntoViewIfNeeded()
+    await page.getByRole('button', { name: 'Retry' }).click()
+    await rows.nth(59).waitFor()
+    await rows.last().scrollIntoViewIfNeeded()
+    await rows.nth(62).waitFor()
+    assert.equal(await rows.count(), 63)
+    assert.equal(await page.locator('.feed-tail').count(), 0)
+    assert.deepEqual(offsets, [0, 30, 30, 60])
+    await rows.last().locator('h2').click()
+    const restored = page.waitForResponse(
+      (r) => r.url().endsWith('/api/tool/browse') && r.request().postDataJSON().offset === 60,
+    )
+    await page.getByText('Back to All stories').click()
+    await restored
+    await rows.nth(62).waitFor()
+    await page.waitForFunction(() => {
+      const row = document.querySelector('article:last-of-type')?.getBoundingClientRect()
+      return row && row.top < innerHeight && row.bottom > 0
+    })
+    assert.deepEqual(offsets, [0, 30, 30, 60, 0, 30, 60])
+
     await page.setViewportSize({ width: 390, height: 820 })
     await page.getByTitle('Menu', { exact: true }).click()
     await page.getByText('For you', { exact: true }).first().click()
     await rows.first().waitFor()
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.getByTitle('Menu', { exact: true }).click()
+    await page.locator('nav>button').filter({ hasText: 'All stories' }).click()
+    await rows.nth(29).waitFor()
+    await rows.last().scrollIntoViewIfNeeded()
+    await rows.nth(59).waitFor()
+    assert.deepEqual(offsets.slice(-2), [0, 30])
+    await page.getByTitle('Menu', { exact: true }).click()
+    await page.locator('nav').getByText('Newspaper').click()
+    await page.locator('.paper-index').waitFor()
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const edited = await page.request.post('http://127.0.0.1:' + PORT + '/api/tool/edit_source', {
+      data: { id: 1, category: 'social' },
+    })
+    assert.ok(edited.ok())
+    await page.getByTitle('Menu', { exact: true }).click()
+    await page.locator('nav>button').filter({ hasText: 'All stories' }).click()
+    await page.locator('.social-posts summary').first().click()
+    const post = page.locator('.social-posts[open] button').first()
+    const title = await post.locator('span').innerText()
+    await post.click()
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
+    await page.getByTitle('Menu', { exact: true }).click()
+    await page.locator('nav').getByText('News Map', { exact: true }).click()
+    await page.locator('.news-country').first().waitFor({ state: 'attached' })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.context().setOffline(true)
     await page.reload()

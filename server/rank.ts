@@ -10,7 +10,8 @@ import {
   type Assignment,
   type Assessment,
 } from './editor.ts'
-import { storyType } from './genre.ts'
+import { areas, newsClassifier } from './areas.ts'
+import { sourceSection, storyType, type newsSections } from './genre.ts'
 import { shelf, tagsOf, normalize } from './tags.ts'
 import {
   cosineSimilarity,
@@ -27,6 +28,7 @@ import { embedQuery, encoder } from './ai.ts'
 
 type Topic = { name: string; vector: string | null; encoder: string }
 type Item = Story & {
+  coverage: ReturnType<ReturnType<typeof newsClassifier>> | null
   v: number[]
   publisher: Source & ReturnType<typeof classify>
   size: number
@@ -72,6 +74,8 @@ export type Filter = {
   resume?: boolean
   minPriority?: number
   category?: string
+  section?: (typeof newsSections)[number] | 'nonlocal' | 'general'
+  area?: string
   oldest?: boolean
   source?: number
   topic?: string
@@ -89,26 +93,51 @@ const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const rows = all<
     Story & { size: number }
-  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,audio,fingerprint,section,genre,summary,tags,overrides,entities,quality,
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
     all<Source>('select * from sources').map((s) => [
       s.id,
-      { ...s, assignedShelf: s.shelf, shelf: shelf(s), ...classify(s, stats.get(s.id)) },
+      {
+        ...s,
+        assignedShelf: s.shelf,
+        shelf: shelf(s),
+        newsSection: sourceSection(s),
+        ...classify(s, stats.get(s.id)),
+      },
     ]),
   )
+  const localAreas = areas()
+  const coverage = newsClassifier(localAreas)
+  const countsBySource = new Map<number, Map<string, number>>()
   const base = rows.map((s) => {
     const publisher = publishers.get(s.source)!
-    const tags = tagsOf(s.tags, publisher.labels, s.overrides)
+    const type = s.audio ? 'podcast' : storyType({ ...s, publisher })
+    // Count each article once per tag, before inherited source labels are applied.
+    const own = tagsOf(s.tags, '[]', s.overrides)
+    const counts = countsBySource.get(s.source) ?? new Map<string, number>()
+    for (const tag of own) counts.set(tag, (counts.get(tag) || 0) + 1)
+    countsBySource.set(s.source, counts)
+    const tags = publisher.labels === '[]' ? own : tagsOf(s.tags, publisher.labels, s.overrides)
     return {
       ...s,
       tags: JSON.stringify(tags),
       v: vec(s),
       publisher,
-      type: s.audio ? 'podcast' : storyType({ ...s, publisher }),
+      type,
+      coverage: type === 'news' ? coverage(s, publisher.newsSection) : null,
     }
   })
+  const articleTags = new Map(
+    [...countsBySource].map(([id, counts]) => [
+      id,
+      [...counts]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([name, count]) => ({ name, count })),
+    ]),
+  )
   const topics = all<Topic>('select * from topics order by name').map((t) => ({
     name: t.name,
     v: vec(t),
@@ -244,7 +273,7 @@ function library() {
       known,
     }
   })
-  return { items, topics, publishers, index, prefs }
+  return { items, topics, publishers, index, prefs, localAreas, articleTags }
 }
 let cache: ReturnType<typeof library> | undefined
 let revision = ''
@@ -296,7 +325,8 @@ export function expired(s: Item) {
   }
   return Date.now() - s.published > day * days[s.type]
 }
-export function card(s: Item, reason = '', group: number[] = []) {
+type Post = Pick<Story, 'id' | 'title' | 'published'> & { read: boolean; saved: boolean }
+export function card(s: Item, reason = '', group: number[] = [], posts: Post[] = []) {
   return {
     id: s.id,
     thread: s.a.thread,
@@ -327,6 +357,9 @@ export function card(s: Item, reason = '', group: number[] = []) {
     visited: !!s.visited,
     skipped: !!s.skipped,
     category: s.type,
+    coverage: s.coverage,
+    author: s.author,
+    posts,
     vote: s.vote,
     tags: JSON.parse(s.tags) as string[],
     entities: JSON.parse(s.entities) as string[],
@@ -336,10 +369,11 @@ export function card(s: Item, reason = '', group: number[] = []) {
   }
 }
 export function info() {
-  const { items, topics, publishers } = current()
+  const { items, topics, publishers, localAreas, articleTags } = current()
   const active = items.filter((s) => s.publisher.active)
   const unread = active.filter((s) => !done(s) && !expired(s))
   return {
+    areas: localAreas,
     tags: [
       ...active.reduce((m, s) => {
         for (const tag of JSON.parse(s.tags)) m.set(tag, (m.get(tag) || 0) + 1)
@@ -357,7 +391,16 @@ export function info() {
         url: p.url,
         shelf: p.shelf,
         assignedShelf: p.assignedShelf,
-        tags: JSON.parse(p.labels) as string[],
+        newsSection: p.newsSection,
+        assignedNewsSection: p.news_section,
+        tags: [
+          ...new Set<string>([
+            ...(articleTags.get(p.id) ?? []).map((t) => t.name),
+            ...JSON.parse(p.labels),
+          ]),
+        ],
+        articleTags: articleTags.get(p.id) ?? [],
+        manualTags: JSON.parse(p.labels) as string[],
         category: p.category,
         priority: p.priority,
         autoPriority: p.autoPriority,
@@ -503,6 +546,12 @@ export async function browse(f: Filter = {}) {
     if (view === 'saved' ? !s.saved : !s.publisher.active) return false
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && s.type !== f.category) return false
+    if (f.section === 'general') {
+      if (s.coverage?.section !== 'world' && s.coverage?.section !== 'other') return false
+    } else if (f.section === 'nonlocal') {
+      if (!s.coverage || s.coverage.section === 'local') return false
+    } else if (f.section && s.coverage?.section !== f.section) return false
+    if (f.area && !s.coverage?.areas.includes(f.area)) return false
     if (view === 'skipped' && !s.skipped) return false
     if (view === 'queue' && !f.resume && (done(s) || expired(s))) return false
     if (
@@ -580,15 +629,37 @@ export async function browse(f: Filter = {}) {
       else if (f.latest || view === 'all' || view === 'media' || view === 'saved' || f.source)
         score = s.published
       if (results) score = results.get(s.id)!
-      return { s, score, reason, group: [] as number[] }
+      return { s, score, reason, group: [] as number[], posts: [] as Post[] }
     })
     .sort((a, b) => b.score - a.score)
+  // The first result in the requested ordering represents that account's day.
+  // Profile feeds identify one account, custom social feeds may have many authors.
+  const days = new Map<string, (typeof ranked)[number]>()
+  ranked = ranked.filter((row) => {
+    const { s } = row
+    if (s.type !== 'social') return true
+    const author = ['Bluesky', 'Mastodon'].includes(s.publisher.kind) ? '' : s.author.toLowerCase()
+    const key = s.source + '/' + new Date(s.published).toLocaleDateString('sv-SE') + '/' + author
+    const lead = days.get(key)
+    if (!lead) {
+      days.set(key, row)
+      return true
+    }
+    lead.posts.push({
+      id: s.id,
+      title: s.title,
+      published: s.published,
+      read: !!(s.seen || s.visited),
+      saved: !!s.saved,
+    })
+    return false
+  })
   // Apply source budgets before pagination. A source view, search, topic or
   // chronological queue still lets the reader inspect all eligible stories.
   if (view === 'home' && !f.source && !f.query && !f.topic) {
     const used = new Map<number, number>()
-    ranked = ranked.filter(({ s }) => {
-      if (s.saved || s.publisher.priority === 5) return true
+    ranked = ranked.filter(({ s, posts }) => {
+      if (s.saved || s.publisher.priority === 5 || posts.some((p) => p.saved)) return true
       const n = 1 + (used.get(s.source) || 0)
       used.set(s.source, n)
       return n <= [0, 1, 3, 7, 15][s.publisher.priority]
@@ -603,18 +674,19 @@ export async function browse(f: Filter = {}) {
     const leads: typeof ranked = []
     for (const row of ranked) {
       const lead =
-        view === 'quiet' || row.s.publisher.priority === 5
+        view === 'quiet' || row.s.publisher.priority === 5 || row.s.type === 'social'
           ? null
           : leads
               .slice(-120)
               .find(
                 (h) =>
-                  h.s.a.thread === row.s.a.thread ||
-                  h.s.url === row.s.url ||
-                  (h.s.type !== 'video' &&
-                    row.s.type !== 'video' &&
-                    h.s.source !== row.s.source &&
-                    similarity(h.s.v, row.s.v) > (encoder.startsWith('qwen') ? 0.84 : 0.69)),
+                  h.s.type !== 'social' &&
+                  (h.s.a.thread === row.s.a.thread ||
+                    h.s.url === row.s.url ||
+                    (h.s.type !== 'video' &&
+                      row.s.type !== 'video' &&
+                      h.s.source !== row.s.source &&
+                      similarity(h.s.v, row.s.v) > (encoder.startsWith('qwen') ? 0.84 : 0.69))),
               )
       if (lead) lead.group.push(row.s.id)
       else leads.push(row)
@@ -684,7 +756,7 @@ export async function browse(f: Filter = {}) {
     }
   }
   return {
-    stories: ordered.slice(offset, offset + limit).map((r) => card(r.s, r.reason, r.group)),
+    stories: ordered.slice(offset, offset + limit).map((r) => card(r.s, r.reason, r.group, r.posts)),
     more: ordered.length > offset + limit,
   }
 }

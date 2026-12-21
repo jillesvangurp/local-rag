@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { Source, Story } from './db.ts'
 
 // A publisher can carry several genres. Only use explicit section labels,
@@ -58,3 +59,40 @@ export function storyType(s: Input & { publisher: Source; genre: string; size: n
   if (s.genre === 'news' || p.category === 'news') return 'news'
   return s.size > 6200 || (s.size > 1600 && p.volume < 8) ? 'article' : 'news'
 }
+
+export const newsSections = ['world', 'technology', 'local', 'other'] as const
+export const sourceSections = ['auto', 'mixed', 'technology', 'world', 'other'] as const
+export type SourceSection = (typeof sourceSections)[number]
+
+// Identify a dedicated feed once per subscription. A general publication can
+// have a technology feed and a politics feed on the same host.
+const technologyPublisher =
+  /(^|\.)(arstechnica\.com|theverge\.com|techcrunch\.com|engadget\.com|wired\.com|theregister\.com|zdnet\.com|heise\.de|golem\.de|tweakers\.net)$/i
+export const technologySection =
+  /^(tech|technology|technologie|technik|techniek|tech news|technology news)$/i
+export function sourceSection(s: Pick<Source, 'name' | 'url' | 'news_section'>) {
+  if (s.news_section !== 'auto') return s.news_section
+  const { hostname, pathname } = new URL(s.url)
+  const parts = pathname.split('/').map((p) => p.replace(/\.(rss|xml|atom)$/i, '').replace(/-/g, ' '))
+  if (parts.some((p) => technologySection.test(p))) return 'technology'
+  if (parts.some((p) => /^(world|politics|politiek|politik|ausland|buitenland)$/i.test(p)))
+    return 'world'
+  if (
+    technologyPublisher.test(hostname) ||
+    technologySection.test(
+      s.name
+        .split(/\s+[|–—-]\s+/)
+        .at(-1)!
+        .trim(),
+    ) ||
+    /\b(tech|technology|technologie) news\b/i.test(s.name)
+  )
+    return 'technology'
+  return 'mixed'
+}
+
+export const geography = z.object({
+  scope: z.enum(['world', 'local', 'other']),
+  places: z.array(z.string()).max(6),
+  eventLocation: z.string().optional(),
+})

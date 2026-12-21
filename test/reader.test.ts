@@ -110,7 +110,7 @@ test('shelf lives, channel order, skip, catch up and Firefox matching', async ()
 })
 test('feedback, diversity and related coverage use local vectors', async () => {
   ingest(2, [entry(1), entry(2), entry(3)])
-  ingest(3, [entry(4)])
+  ingest(1, [entry(4)])
   run("update stories set encoder=?,vector='[1,0]'", encoder)
   run("update stories set vector='[0,1]' where id=2")
   assert.ok(related(1).some((s) => s.id === 4))
@@ -325,7 +325,12 @@ test('Qwen only classifies fresh undecided news, reusing cached results until te
     assert.deepEqual(Object.keys(JSON.parse(payload.messages[1].content)), ['s0'])
     return Response.json({
       message: {
-        content: JSON.stringify({ s0: { cue: 'Dispatch', genre: calls++ ? 'news' : 'opinion' } }),
+        content: JSON.stringify({
+          s0: {
+            geography: { scope: 'world', places: [], eventLocation: 'Paris, France' },
+            genre: calls++ ? 'news' : 'opinion',
+          },
+        }),
       },
     })
   })

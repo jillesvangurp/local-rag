@@ -7,6 +7,9 @@ import { download, web, type RequestPolicy } from './net.ts'
 
 export type Entry = {
   section?: string
+  sections?: string
+  author?: string
+  coordinates?: string
   seconds?: number
   audio?: boolean
   title: string
@@ -48,6 +51,15 @@ export function isYouTubeShort(url: string, title = '', excerpt = '') {
   if (/^\/shorts\/[^/]+/i.test(pathname)) return true
   if (pathname !== '/watch' && !hostname.endsWith('youtu.be')) return false
   return /(?:^|\s)#(?:youtube|yt)?shorts\b/i.test(title + ' ' + excerpt)
+}
+
+// GeoRSS Simple and W3C Basic Geo use latitude first.
+function coordinates(item: Record<string, unknown>) {
+  const point = val(item['georss:point']).trim()
+  const parts = point ? point.split(/\s+/) : [val(item['geo:lat']), val(item['geo:long'])]
+  if (parts.length !== 2 || !parts.every((v) => v.trim() && Number.isFinite(Number(v)))) return ''
+  const [lat, lng] = parts.map(Number)
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? lat + ',' + lng : ''
 }
 
 export function parseFeed(xml: string, url: string): Feed {
@@ -100,13 +112,18 @@ export function parseFeed(xml: string, url: string): Feed {
       (a) => a?.['@url'] && (/image/.test(a['@type']) || !a['@type']),
     )
     const src = img?.['@url'] || body.querySelector('img')?.getAttribute('src')
+    const sections = list(item.category).map((v) => unescapeXml(val(v?.['@term'] || v)))
+    const author = list(item.author || item['dc:creator'])[0]
     entries.push({
       seconds:
         val(item['itunes:duration'] || av?.['@duration'])
           .split(':')
           .reduce((n, t) => n * 60 + Number(t || 0), 0) || 0,
       audio: !!av && /^audio/.test(av['@type'] || av['@medium']),
-      section: sectionGenre(list(item.category).map((v) => unescapeXml(val(v?.['@term'] || v)))),
+      section: sectionGenre(sections),
+      sections: sections.join('\n').slice(0, 500),
+      coordinates: coordinates(item),
+      author: plain(unescapeXml(val(author?.name || author))).slice(0, 150),
       title: title.slice(0, 400),
       url: href,
       excerpt,

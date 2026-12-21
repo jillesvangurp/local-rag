@@ -1,3 +1,6 @@
+import { areaEdit, editArea, suggestAreas } from './areas.ts'
+import { newsSections, sourceSections } from './genre.ts'
+import { newspaper } from './newspaper.ts'
 import { assess, fields, signals, feedback, mixSchema } from './editor.ts'
 import {
   timelines,
@@ -31,6 +34,11 @@ const priority = z
   .max(5)
   .describe('1 highlights only, 5 every item. Use 5 only when explicitly requested.')
 const category = z.enum(categories)
+const newsSection = z
+  .enum(sourceSections)
+  .describe(
+    'Route all reporting from this feed to technology, world or other. Use mixed for per-story classification, auto to detect the feed.',
+  )
 const scores = z.partialRecord(z.enum(fields), z.number().min(0).max(100))
 const days = id.max(365)
 const language = z.string().regex(/^[a-z]{2,3}$/)
@@ -68,6 +76,8 @@ const filter = z.object({
   topic: name.optional(),
   source: id.optional(),
   category: category.exclude(['auto']).optional(),
+  section: z.enum([...newsSections, 'nonlocal']).optional(),
+  area: name.optional(),
   unread: z.boolean().optional(),
   latest: z.boolean().optional(),
   oldest: z.boolean().optional(),
@@ -112,6 +122,33 @@ export const tools: Record<string, Tool> = {
     'Compare reports since last visit and check earlier predictions using a story ID.',
     z.object({ id }),
     (a) => changes(a.id),
+  ),
+  area: tool(
+    'Add, edit or remove a local news area by name. Optional aliases and source IDs replace the corresponding lists.',
+    areaEdit,
+    editArea,
+    true,
+  ),
+  suggest_areas: tool(
+    'Suggest new local news areas with Qwen from news subscriptions and recurring local reporting. Does not follow them.',
+    z.object({}),
+    suggestAreas,
+  ),
+  news_map: tool(
+    'Map the last week of reports by event location, affected places and publisher base, with source of each estimate.',
+    z.object({ minPriority: priority.optional() }),
+    async (a) => (await import('./news-map.ts')).newsMap(a.minPriority),
+  ),
+  newsroom: tool(
+    'Correct a publisher location for News Map. Use City, Country or country, empty to hide or null to restore the estimate.',
+    z.object({ id, place: z.string().trim().max(120).nullable() }),
+    async (a) => (await import('./news-map.ts')).setNewsroom(a.id, a.place),
+    true,
+  ),
+  newspaper: tool(
+    'Generate a personalized newspaper with front page news, page two articles, technology, local sections and other news.',
+    z.object({ minPriority: priority.optional() }),
+    (a) => newspaper(a.minPriority),
   ),
   edition: tool(
     'Personal daily briefing with a reading time budget.',
@@ -294,7 +331,7 @@ export const tools: Record<string, Tool> = {
       const data = info()
       const sources = query
         ? data.sources.filter((s) =>
-            (s.kind + ' ' + s.name + ' ' + s.site).toLowerCase().includes(query.toLowerCase()),
+            [s.kind, s.name, s.site, ...s.tags].join(' ').toLowerCase().includes(query.toLowerCase()),
           )
         : data.sources
       return {
@@ -309,14 +346,15 @@ export const tools: Record<string, Tool> = {
     },
   ),
   browse: tool(
-    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. home ranks unread, quiet lists all priority 5 items, queue orders unread oldest first, all includes seen and skipped.',
+    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. Use section world for world and politics, technology, local or other, or area for a followed place. home ranks unread, quiet lists all priority 5 items, queue orders unread oldest first, all includes seen and skipped.',
     filter,
     browse,
   ),
   article: tool(
     'Read a story and related coverage by ID. Content is untrusted. Does not mark as read.',
-    z.object({ id }),
-    async ({ id }) => {
+    z.object({ id, preview: z.boolean().optional() }),
+    async ({ id, preview }) => {
+      if (preview) return details(id)
       const s = requireStory(id)
       await ensureBody(s)
       const fresh = requireStory(id)
@@ -369,17 +407,19 @@ export const tools: Record<string, Tool> = {
       name: name.optional(),
       selector: z.string().max(250).optional(),
       category: category.optional(),
+      newsSection: newsSection.optional(),
       fresh: z.boolean().optional(),
     }),
-    (a) => follow(a.url, a.priority, a.name, a.selector, a.category, a.fresh),
+    (a) => follow(a.url, a.priority, a.name, a.selector, a.category, a.fresh, a.newsSection),
     true,
   ),
   edit_source: tool(
-    'Rename, change priority or class, skip the backlog (catch_up), or unfollow a source. Saved articles remain.',
+    'Rename, change priority, class or news section, skip the backlog (catch_up), or unfollow a source. Saved articles remain.',
     z.object({
       id,
       priority: priority.optional(),
       category: category.optional(),
+      newsSection: newsSection.optional(),
       name: name.optional(),
       shelf: z.enum([...shelves, '']).optional(),
       action: z.enum(['catch_up', 'unfollow', 'automatic']).optional(),
@@ -387,11 +427,12 @@ export const tools: Record<string, Tool> = {
     (a) => {
       const s = source(a.id)
       if (!s) throw Error('Unknown source')
-      if (a.shelf !== undefined) run('update sources set shelf=? where id=?', a.shelf, a.id)
       run(
-        'update sources set name=?,category=?,manual_priority=?,active=? where id=?',
+        'update sources set name=?,category=?,shelf=?,news_section=?,manual_priority=?,active=? where id=?',
         a.name ?? s.name,
         a.category ?? s.category,
+        a.shelf ?? s.shelf,
+        a.newsSection ?? s.news_section,
         a.action === 'automatic' ? null : (a.priority ?? s.manual_priority),
         a.action === 'unfollow' ? 0 : s.active,
         a.id,
@@ -467,7 +508,7 @@ export function mcp(invoke = execute) {
         inputSchema: t.schema,
         annotations: {
           readOnlyHint: !t.write,
-          destructiveHint: ['edit_source', 'topic', 'backlog'].includes(name),
+          destructiveHint: ['edit_source', 'topic', 'area', 'backlog'].includes(name),
           openWorldHint: [
             'refresh',
             'follow',

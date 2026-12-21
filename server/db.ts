@@ -1,4 +1,5 @@
 import { deskSchema } from './schema.ts'
+import type { SourceSection } from './genre.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -37,7 +38,10 @@ INSERT INTO firefox(profile,updated,error) SELECT '',0,'' WHERE NOT EXISTS (SELE
 for (const [table, fields] of Object.entries({
   firefox: ['bookmark TEXT'],
   sources: [
+    'newsroom TEXT',
+    'newsroom_override TEXT',
     "shelf TEXT DEFAULT ''",
+    "news_section TEXT NOT NULL DEFAULT 'auto'",
     "labels TEXT DEFAULT '[]'",
     'succeeded INTEGER DEFAULT 0',
     'retry_after INTEGER DEFAULT 0',
@@ -50,6 +54,10 @@ for (const [table, fields] of Object.entries({
   stories: [
     'audio INTEGER DEFAULT 0',
     "section TEXT DEFAULT ''",
+    "author TEXT DEFAULT ''",
+    "sections TEXT DEFAULT ''",
+    "coordinates TEXT DEFAULT ''",
+    "geography TEXT DEFAULT 'null'",
     "genre TEXT DEFAULT ''",
     "genre_version TEXT DEFAULT ''",
     "overrides TEXT DEFAULT '{}'",
@@ -76,7 +84,10 @@ export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
 export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
 export type Source = {
+  newsroom: string | null
+  newsroom_override: string | null
   shelf: string
+  news_section: SourceSection
   labels: string
   manual_priority: number | null
   hint: number | null
@@ -104,6 +115,10 @@ export type Source = {
 export type Story = Omit<Entry, 'audio'> & {
   audio: number
   genre: string
+  coordinates: string
+  geography: string
+  author: string
+  sections: string
   overrides: string
   visited: number
   ignore_visit: number
@@ -149,6 +164,17 @@ export function ingest(id: number, entries: Entry[]) {
       e.url,
     )
     if (old) {
+      if (e.author !== undefined || e.sections !== undefined || e.coordinates !== undefined)
+        run(
+          'update stories set author=coalesce(?,author),sections=coalesce(?,sections),coordinates=coalesce(?,coordinates) where id=? and (author<>? or sections<>? or coordinates<>?)',
+          e.author ?? null,
+          e.sections ?? null,
+          e.coordinates ?? null,
+          old.id,
+          e.author ?? null,
+          e.sections ?? null,
+          e.coordinates ?? null,
+        )
       if (e.audio !== undefined)
         run(
           'update stories set audio=? where id=? and audio<>?',
@@ -167,7 +193,7 @@ export function ingest(id: number, entries: Entry[]) {
         run('delete from source_links where story=?', old.id)
         run('delete from offline_images where story=?', old.id)
         run(
-          `update stories set title=?,excerpt=?,image=?,media=?,section=?,genre='',genre_version='',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
+          `update stories set title=?,excerpt=?,image=?,media=?,section=?,genre='',genre_version='',geography='null',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
           e.title,
           e.excerpt,
           e.image,
@@ -181,7 +207,7 @@ export function ingest(id: number, entries: Entry[]) {
       continue
     }
     const inserted = run(
-      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped,audio) values(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped,audio,author,sections,coordinates) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       e.title,
       e.url,
@@ -194,6 +220,9 @@ export function ingest(id: number, entries: Entry[]) {
       fingerprint,
       e.published <= cutoff ? now : 0,
       Number(!!e.audio),
+      e.author || '',
+      e.sections || '',
+      e.coordinates || '',
     )
     if (e.seconds)
       run('insert into media_index(story,duration) values(?,?)', inserted.lastInsertRowid, e.seconds)
@@ -230,6 +259,7 @@ export async function follow(
   selector = '',
   category = 'auto',
   fresh = false,
+  newsSection?: SourceSection,
 ) {
   const f = await fetchFeed(input, selector)
   if (!f) throw Error('No feed returned')
@@ -247,9 +277,10 @@ export async function follow(
     name,
   )!.id
   run(
-    'update sources set category=?,manual_priority=coalesce(?,manual_priority) where id=?',
+    'update sources set category=?,manual_priority=coalesce(?,manual_priority),news_section=coalesce(?,news_section) where id=?',
     category,
     priority ?? null,
+    newsSection ?? null,
     id,
   )
   const added = store(id, f)

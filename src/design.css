@@ -145,6 +145,14 @@ dialog {
   margin: 0;
   width: 119px;
 }
+.source-group .shelf-choice.news-choice {
+  width: 164px;
+}
+.sourceName .source-group {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
 .facets {
   margin: -9px 0 24px;
 }
@@ -620,4 +628,9 @@ dialog {
     max-width: 100%;
     overflow-x: auto;
   }
+}
+
+.source-topics {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
 }

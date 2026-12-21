@@ -81,7 +81,7 @@ a:hover,
   outline: 2px solid #48977b;
   outline-offset: 3px;
 }
-svg {
+svg:where(.lucide) {
   height: 18px;
   width: 18px;
   stroke-width: 1.75;
@@ -609,6 +609,14 @@ article {
 }
 .compact .actions {
   bottom: calc(50% - 16px);
+}
+.feed-tail {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  min-height: 60px;
+  color: var(--soft);
 }
 .load,
 .empty {

@@ -18,6 +18,7 @@ import {
   request,
   tool,
   priorityNames,
+  sourceSections,
   type Publisher,
   types,
   type Library,
@@ -110,6 +111,7 @@ export function Follow({
   submit: (name: string, args: object) => Promise<void>
 }) {
   const [busy, set] = useState(false)
+  const [category, setCategory] = useState('auto')
   return (
     <form
       onSubmit={async (e) => {
@@ -155,11 +157,19 @@ export function Follow({
         </label>
         <label>
           Content
-          <select name="category">
+          <select name="category" onChange={(e) => setCategory(e.target.value)}>
             <Options items={{ auto: 'Detect type', ...types }} />
           </select>
         </label>
       </div>
+      {category === 'news' && (
+        <label>
+          News section
+          <select name="newsSection">
+            <Options items={{ auto: 'Automatic', ...sourceSections }} />
+          </select>
+        </label>
+      )}
       <label className="check">
         <input type="checkbox" name="fresh" />
         Start with future posts only
@@ -186,20 +196,40 @@ export function SourceGroup({
   change: (name: string, args: object) => Promise<void>
 }) {
   return (
-    <label className="source-group">
-      Group
-      <select
-        className="shelf-choice"
-        aria-label={'Source group for ' + source.name}
-        value={source.assignedShelf}
-        onChange={(e) => change('edit_source', { id: source.id, shelf: e.target.value })}
-      >
-        {groups.map((g) => (
-          <option key={g}>{g}</option>
-        ))}
-        <option value="">{source.assignedShelf ? 'Automatic' : 'Auto · ' + source.shelf}</option>
-      </select>
-    </label>
+    <>
+      <label className="source-group">
+        Group
+        <select
+          className="shelf-choice"
+          aria-label={'Source group for ' + source.name}
+          value={source.assignedShelf}
+          onChange={(e) => change('edit_source', { id: source.id, shelf: e.target.value })}
+        >
+          {groups.map((g) => (
+            <option key={g}>{g}</option>
+          ))}
+          <option value="">{source.assignedShelf ? 'Automatic' : 'Auto · ' + source.shelf}</option>
+        </select>
+      </label>
+      {source.shelf === 'News' && (
+        <label className="source-group">
+          Section
+          <select
+            className="shelf-choice news-choice"
+            aria-label={'News section for ' + source.name}
+            value={source.assignedNewsSection}
+            onChange={(e) => change('edit_source', { id: source.id, newsSection: e.target.value })}
+          >
+            <option value="auto">
+              {source.assignedNewsSection === 'auto'
+                ? 'Auto · ' + sourceSections[source.newsSection]
+                : 'Automatic'}
+            </option>
+            <Options items={sourceSections} />
+          </select>
+        </label>
+      )}
+    </>
   )
 }
 
@@ -277,7 +307,7 @@ export function Sources({
     (s) =>
       (!group || s.shelf === group) &&
       (!level || s.priority === level) &&
-      (s.name + ' ' + s.kind + ' ' + s.url).toLowerCase().includes(query.trim().toLowerCase()),
+      [s.name, s.kind, s.url, ...s.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   return (
     <>
@@ -288,7 +318,7 @@ export function Sources({
       <div className="inline">
         <input
           aria-label="Filter subscriptions"
-          placeholder="Filter by source, platform or URL"
+          placeholder="Filter by source, tag, platform or URL"
           value={query}
           onChange={(e) => filter(e.target.value)}
         />
@@ -335,6 +365,14 @@ export function Sources({
                   {s.kind} · {s.unread} unread
                 </small>
                 <small>{s.explanation}</small>
+                {!!s.tags.length && (
+                  <small>
+                    {s.tags
+                      .slice(0, 4)
+                      .map((t) => '#' + t)
+                      .join(' · ')}
+                  </small>
+                )}
                 <SourceGroup source={s} change={change} />
               </span>
             </div>

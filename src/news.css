@@ -1,0 +1,245 @@
+.news-filters,
+.paper-index,
+.dateline,
+.area-row {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+}
+.metadata:has(.location) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.news-filters {
+  margin: -12px 0 24px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.news-filters button {
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.news-filters button[aria-pressed='true'] {
+  color: var(--green);
+  font-weight: 700;
+  box-shadow: inset 0 -2px;
+}
+.news-filters button:last-child {
+  margin-left: auto;
+}
+.dateline time {
+  margin-right: auto;
+}
+.news-filters svg,
+.areas svg,
+.dateline svg {
+  width: 15px;
+  height: 15px;
+}
+.area-row {
+  border-bottom: 1px solid var(--rule);
+  padding: 6px 0;
+}
+.area-row button:first-child {
+  margin-right: auto;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.areas > .outline {
+  margin: 16px 0;
+}
+.area-suggestion {
+  display: block;
+  text-align: left;
+  line-height: 1.55;
+  padding: 6px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.area-suggestion b {
+  color: var(--green);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.areas form {
+  border-top: 1px solid var(--rule);
+  margin-top: 12px;
+}
+.areas form > label {
+  display: block;
+  margin-top: 16px;
+}
+.areas form > .inline {
+  margin-top: 16px;
+}
+.area-sources {
+  max-height: 200px;
+  overflow: auto;
+}
+.area-sources label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.area-sources input[type='checkbox'] {
+  margin: 0;
+  width: 16px;
+  min-height: 16px;
+  flex-shrink: 0;
+}
+.social-posts {
+  font-size: 13px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.social-posts summary {
+  color: var(--green);
+  font-weight: 600;
+  cursor: pointer;
+}
+.social-posts button {
+  text-align: left;
+  padding-top: 12px;
+  line-height: 1.45;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.social-posts time {
+  color: var(--quiet);
+  min-width: 76px;
+}
+.newspaper {
+  --flash: #b51a14;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+:root[data-theme='dark'] .newspaper {
+  --flash: #ff8171;
+}
+.dateline {
+  font:
+    600 12px/1.5 ui-monospace,
+    monospace;
+  border-bottom: 3px double;
+  padding-bottom: 9px;
+}
+.newspaper h1 {
+  text-transform: uppercase;
+  text-align: center;
+  font:
+    950 clamp(34px, 10cqw, 102px)/1 'Inter Variable',
+    sans-serif;
+  letter-spacing: -0.05em;
+  word-spacing: 0.075em;
+  transform: skewX(-10deg);
+  padding: 12px 0 16px;
+}
+.paper-index {
+  justify-content: center;
+  border-block: 2px solid;
+  padding: 9px 0;
+  font:
+    700 13px/1.4 ui-monospace,
+    monospace;
+}
+.paper-index button {
+  overflow-wrap: anywhere;
+}
+.newspaper section {
+  scroll-margin-top: 85px;
+}
+.newspaper h2 {
+  font:
+    800 21px/1.2 'Inter Variable',
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.035em;
+  border-block: 2px solid;
+  padding: 7px 0;
+  margin: 30px 0 16px;
+}
+.newspaper h2 span {
+  color: var(--flash);
+}
+.newspaper .banner,
+.newspaper .headline {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.newspaper .banner {
+  margin: 24px auto;
+  text-align: center;
+  max-width: 90%;
+}
+.banner img {
+  max-width: 100%;
+  width: 420px;
+  max-height: 230px;
+  object-fit: cover;
+  margin-bottom: 12px;
+}
+.banner strong {
+  display: block;
+  text-transform: uppercase;
+  letter-spacing: -0.04em;
+  font:
+    900 clamp(24px, 4.6cqw, 53px)/1.07 'Inter Variable',
+    sans-serif;
+  color: var(--flash);
+  text-decoration: underline;
+  text-decoration-thickness: 0.05em;
+}
+.headlines {
+  columns: 3;
+  gap: 36px;
+  column-rule: 1px solid var(--ink);
+}
+.newspaper .headline {
+  break-inside: avoid;
+  text-align: left;
+  font:
+    700 16px/1.32 ui-monospace,
+    monospace;
+  padding: 8px 0 12px;
+}
+.newspaper .headline strong {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.newspaper .was-read strong {
+  color: var(--quiet);
+  font-weight: 500;
+}
+.newspaper button:hover strong {
+  color: var(--flash);
+  text-decoration: none;
+}
+.newspaper small {
+  display: block;
+  font:
+    500 11px/1.4 'Inter Variable',
+    sans-serif;
+  color: var(--quiet);
+  margin-top: 7px;
+}
+.newspaper p {
+  margin: 18px 0;
+}
+@container (max-width:740px) {
+  .headlines {
+    columns: 2;
+  }
+}
+@container (max-width:500px) {
+  .headlines {
+    columns: 1;
+  }
+  .dateline time {
+    width: 100%;
+  }
+}

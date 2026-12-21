@@ -30,7 +30,7 @@ app.use((req, res, next) => {
   }
   res.set({
     'Content-Security-Policy':
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+      "default-src 'self'; img-src 'self' https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Resource-Policy': 'same-origin',
@@ -62,6 +62,11 @@ app.post('/api/refresh', (_, res) => {
 })
 app.get('/api/refresh', (_, res) => {
   res.set('Cache-Control', 'no-store').json(refreshStatus())
+})
+app.post('/api/map-labels', async (req, res) => {
+  const { bounds } = z.object({ bounds: z.array(z.number()).length(4) }).parse(req.body)
+  const { mapLabels } = await import('./locations.ts')
+  res.json(mapLabels(bounds))
 })
 app.post('/api/tool/:name', async (req, res) => {
   const output = await execute(

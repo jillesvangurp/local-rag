@@ -42,9 +42,9 @@ Open [News Agent](http://127.0.0.1:4317/). The local script starts Ollama if nee
 1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. News Agent tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. You can open the original, play a YouTube embed or listen to a podcast in the reader.
 2. **All priorities** sets a minimum for the current browser. Choose 4 and up to narrow your list or 5 only for the sources you never want to miss. Change a source’s slider from a story, the source page, or Manage sources. Reset restores the estimate.
 3. **Reading queue** shows unread items oldest first. Click a source to work through it in order. Catch up skips its existing backlog, excluding saved stories. Use Start with future posts only when adding a channel you already follow.
-4. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Use All stories for the unfiltered archive. **Discover** gives more weight to stories unlike recent reads and rotates independent publications alongside sites linked by your sources. This encourages variety but cannot establish whether a story is accurate or politically balanced.
+4. Story lists load automatically as you scroll. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Use All stories for the unfiltered archive. **Discover** gives more weight to stories unlike recent reads and rotates independent publications alongside sites linked by your sources. This encourages variety but cannot establish whether a story is accurate or politically balanced.
 5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
-6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back. Press `?` for all shortcuts. In a story, `x` skips and advances, `u` marks unread, `l` likes and `o` opens the original. Turn on **Endless** to load more as you scroll.
+6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back. Press `?` for all shortcuts. In a story, `x` skips and advances, `u` marks unread, `l` likes and `o` opens the original.
 
 ### Reading and research
 
@@ -52,15 +52,35 @@ Open [News Agent](http://127.0.0.1:4317/). The local script starts Ollama if nee
 - Click **News** for reporting from news publishers. Switch to **Opinion** for commentary or **All** for everything from those publishers. **Articles** includes short blog posts, essays, reviews and long reads. The other sidebar groups open on All.
 - YouTube Shorts are excluded, including previously imported clips. The reader recognizes YouTube Shorts links and explicit `#shorts`, `#ytshorts` or `#youtubeshorts` tags on watch and share links. It does not need to fetch individual video pages.
 - Use **Group** on a source page, in the article sidebar or in **Manage sources** to move a subscription. Each choice applies to existing and future items and stays in place until you change it or select **Automatic**. Moving a feed to Blogs keeps its posts out of the News tab. The source page still shows every type.
+- For a source in the **News** group, use **Section** to put all its reporting in **Technology**, **World & politics** or **Other news**. The choice applies to old and new stories and takes priority over Qwen and linked areas. Reviews, articles and opinions keep their own types.
+- **Automatic** recognizes specialist feeds such as Ars Technica and section feeds such as The Guardian’s world RSS feed. Choose **Mixed** to classify stories individually. On mixed feeds, a technology section in the article URL or the first RSS category puts the story in **Technology**.
+- Open **News** and choose **World & politics**, **Technology**, **Local**, a followed area or **Other news**. Use **Manage areas** to add a city, region or country. Enter other spellings or translations separated by commas. Link any number of news sources to each area. A publisher can cover several areas.
+- **Suggest areas with Qwen** looks at news publishers and recurring places in local reports. Select a suggestion, review its aliases and linked sources, then choose **Add area**. Use the pencil to edit those choices or the × to stop following an area. Changing areas also updates older stories.
+- On mixed feeds, world affairs and national politics have their own section even when a story mentions a local place. Qwen checks which places are directly affected. Feed labels, URLs, headlines and excerpts also help match places. Linked sources fill gaps when the location is unclear. These hints can be wrong, especially before Qwen processes a new batch.
+- Multiple social posts from the same account on the same local calendar day share a row. Expand the post count to open individual posts. Reading, saving or skipping one leaves the others alone. Mastodon and Bluesky profiles count separately. For other feeds set to Social posts, the reader uses the author within that feed when available.
 - News Agent checks feed sections, URLs and headings for explicit labels such as Opinion, Kommentar or Opinie. Local Qwen classifies batches of up to 12 recent unread headlines from news publishers in the background. Results are cached, and new stories can move between tabs as results arrive. Ambiguous headlines can be misclassified. In Manage sources you can assign a dedicated opinion feed the **Opinion** content type.
-- **Filters** opens tag search, include and exclude controls, and a minimum priority slider. All included tags must match. Any excluded tag hides a story. Source tags apply to new and existing articles. An article’s own additions and removals take precedence over inherited tags and future model updates.
+- **Filters** opens tag search, include and exclude controls, and a minimum priority slider. All included tags must match. Any excluded tag hides a story.
+- **From articles** shows a source’s eight most frequent tags. Each retained article counts once per tag, including your edits. Click a tag to see matching stories or search for it in **Manage sources**. These counts describe the source. Only labels you add to the source yourself apply to all its articles. Article edits take precedence over inherited labels and future model updates.
 - Open a story to start research. The sidebar shows related library stories, people, Wikipedia lookups, follow-up questions and links from the article as results arrive. On narrow screens use **Tags & Qwen research** to jump below the story. **Follow** tracks mentions of a name in this library. **Add source** opens a subscription preview. External profile links and Wikipedia lookups only open when clicked.
 - **Qwen TL;DR** generates a Markdown summary on demand. Research and summaries are cached by article, model and input. Qwen uses the available text or feed excerpt and may misinterpret it. A video description is not a transcript. Chat renders Markdown and makes numeric story citations clickable.
 
 News Agent keeps the existing database filename, Firefox helper path and MCP client key so you can continue using your library and integrations.
 
+### News Map
+
+Open [News Map](http://127.0.0.1:4317/#news-map) to explore the last seven days of reporting. Jump to a followed area, pan to update the headline list or select a cluster to see its stories. Search by headline, publisher, tag or place. Use the timeline to move a 24-hour window through the week or play it in six-hour steps. Times refer to publication.
+
+- **Events** uses coordinates supplied by feeds, then Qwen’s estimate of where the event happened. For headlines awaiting classification the reader can also recognize a dateline or a place phrase.
+- **Affected places** shows where Qwen thinks people are directly affected. A report can appear in several places and counts once within a cluster.
+- **Publishers** shows Qwen’s estimate of each publisher’s home country. You can enter a city and country, hide the publisher or restore the estimate. The areas a source covers are configured separately.
+
+The map shows how many reports it could locate. Estimates can be wrong, country and region markers are approximate, and unresolved locations stay off the map. Choose **Refresh map** to pick up new stories and background classifications.
+
+Place lookup and outlines run locally. The map uses [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) via [world-atlas](https://github.com/topojson/world-atlas), [GeoNames](https://www.geonames.org/export/) via all-the-cities and cities.json ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), and [Countries](https://github.com/mledoze/countries) ([ODbL](https://opendatacommons.org/licenses/odbl/1-0/)). Optional street tiles are off by default. Enabling them requests tiles for the viewed area from [OpenStreetMap](https://www.openstreetmap.org/copyright) and shares the reader’s origin with the tile server.
+
 ### Daily reading
 
+- **Newspaper** opens with recent world and general headlines. **Page 2** features articles, followed by local sections, any remaining **World & politics** headlines, **Technology** and **Other news**. It uses the For you ranking and your minimum priority, keeps publishers’ original headlines and avoids repeating the same story across sections. News covers the last four days and articles the last week. Click a headline to read it, then return to the same selection. Choose **Regenerate** for a fresh issue.
 - **Morning edition** offers 5, 15 and 45 minute selections. The running server prepares them after 05:00 local time. Each keeps its picks for the day until you choose **Rebuild**. A brief counts as one minute. Watch later can include a separate suggestion marked outside the budget. Sections without eligible stories stay hidden.
 - **Developing stories** groups reports using URLs, headline overlap and multilingual embedding similarity. Follow or mute a story, open its timeline, or mark it caught up. **What changed?** compares a sample of recent and earlier reports, links back to them and checks predictions against later coverage. A checkpoint affects recommendations. The chronological queue still contains individual items.
 - **People & topics** connects names found together in your collection. Explore a mention, follow a related name or look at its coverage over time. Ask for changes, counterevidence from reading history, coverage gaps or a comparison across languages. Use **Translate** on a story to translate its headline, summary or available text. Short posts are hard to identify reliably. Verify quotations, names and figures against the original.
@@ -147,6 +167,8 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 
 | Tools | Purpose |
 | --- | --- |
+| `area`, `suggest_areas`, `newspaper` | Add, edit or remove a place with `name`, `action`, optional `aliases` and `sources` (IDs), suggest places or build a newspaper. Use `browse` with `section` (`world`, `technology`, `local`, `other` or `nonlocal`) or `area` (a followed name). |
+| `news_map`, `newsroom` | Get a week of reports and locations with optional `minPriority`. Set a publisher base with source `id` and `place` (city and country, empty string to hide, or `null` to restore the estimate). |
 | `edition`, `rebuild_edition`, `catchup` | Read a timed selection or catch up on the last few days. |
 | `threads`, `timeline`, `developments`, `thread_action` | Inspect reports, compare coverage and manage checkpoints. |
 | `entity`, `research`, `translate`, `original`, `references`, `scan_links` | Explore connected names, citations, reporting gaps and perspectives. |
@@ -157,7 +179,7 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 | `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for Qwen research. |
 | `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add` or `remove`. |
 | `article`, `summarize`, `discover_sources` | Read text and related stories, select excerpts, and suggest publications. |
-| `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. |
+| `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. Set `newsSection` on `follow` or `edit_source` to `auto`, `mixed`, `technology`, `world` or `other`. |
 
 The browser uses `POST /api/tool/<name>` with the same JSON arguments. For example, with the server running, this returns up to five unread videos in publication order.
 

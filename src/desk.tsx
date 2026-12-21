@@ -31,7 +31,7 @@ export type Nav = {
   follow: (url: string) => void
   update: (item?: Card) => void
 }
-export function useLoad<T>(name: string, args: object, version = 0) {
+export function useLoad<T>(name: string, args: object, version: string | number = 0) {
   const [value, set] = useState<T>()
   const [error, warn] = useState('')
   const [retry, again] = useState(0)
@@ -934,7 +934,7 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
     filter.resume ||
     filter.annotated
   return (
-    <details className="desk extra" open={active ? true : undefined}>
+    <details className="desk advanced" open={active ? true : undefined}>
       <summary>Language, duration &amp; quality{active ? ' · active' : ''}</summary>
       <form
         className="desk-controls"

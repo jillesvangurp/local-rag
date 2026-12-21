@@ -1,0 +1,357 @@
+.news-map {
+  --accent: #12694e;
+  --ocean: #cce2ea;
+  --land: #faf8ee;
+  --border: #a8b7b2;
+  --height: clamp(395px, 49vh, 585px);
+  font-size: 13px;
+}
+.news-map.map-affected {
+  --accent: #b35325;
+}
+.news-map.map-publisher {
+  --accent: #5d55a7;
+}
+:root[data-theme='dark'] .news-map {
+  --ocean: #142a35;
+  --land: #354843;
+  --border: #60736e;
+}
+.map-title,
+.map-controls,
+.map-layers,
+.map-find,
+.map-jumps,
+.map-links,
+.map-results > div:first-child,
+.map-timeline > div,
+.map-publishers > div,
+.map-credits,
+.news-map label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.map-title {
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.map-title button {
+  margin-left: auto;
+}
+.news-map small,
+.map-hint,
+.map-stories p {
+  color: var(--quiet);
+}
+.news-map svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.map-controls {
+  gap: 12px;
+}
+.news-map label {
+  gap: 5px;
+}
+.news-map input {
+  accent-color: var(--accent);
+}
+.map-layers {
+  gap: 3px;
+  border-radius: 9px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+.map-layers button,
+.map-timeline button,
+.map-jumps button {
+  gap: 6px;
+  padding: 8px 11px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.news-map button[aria-pressed='true'],
+.news-map .map-play {
+  background: var(--accent);
+  color: white;
+}
+.map-find,
+.map-publishers input,
+.map-publishers select {
+  padding: 9px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  margin-left: auto;
+  background: var(--paper);
+  min-width: 0;
+  max-width: 100%;
+}
+.news-map .map-find {
+  flex-wrap: nowrap;
+}
+.map-find input {
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  max-width: 185px;
+}
+.map-hint {
+  margin: 12px 0;
+}
+.map-publishers {
+  margin-bottom: 15px;
+}
+.map-publishers summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 550;
+}
+.map-publishers > div {
+  margin: 10px 0;
+}
+.map-publishers select,
+.map-publishers input {
+  margin: 0;
+}
+.map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(265px, 24vw, 355px);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.map-jumps {
+  gap: 2px;
+  padding: 6px 9px;
+  min-height: 45px;
+}
+.map-jumps button {
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.map-jumps button:hover,
+.map-report:hover {
+  background: var(--surface);
+}
+.map-canvas.leaflet-container {
+  isolation: isolate;
+  height: var(--height);
+  background: var(--ocean);
+  font-family: inherit;
+}
+.map-canvas .news-country {
+  fill: var(--land);
+  stroke: var(--border);
+  cursor: grab;
+}
+.map-canvas .leaflet-control a {
+  display: inline-block;
+}
+.map-canvas .leaflet-bar a {
+  display: block;
+}
+.map-canvas .leaflet-control-attribution {
+  color: #364541;
+}
+.news-map:has(.map-credits input:checked) .news-country {
+  display: none;
+}
+.map-canvas .news-pin {
+  display: grid;
+  place-items: center;
+  border: 2px solid white;
+  background: var(--accent);
+  color: white;
+  font:
+    700 13px/1 'Inter Variable',
+    sans-serif;
+  border-radius: 50%;
+  box-shadow:
+    0 2px 6px #001c2136,
+    0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.news-pin:hover,
+.news-pin.picked {
+  outline: 3px solid #ffc352;
+  outline-offset: 1px;
+}
+.map-results {
+  contain: size;
+  border-left: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+.map-results > div:first-child {
+  justify-content: space-between;
+  font-size: 14px;
+  min-height: 45px;
+  border-bottom: 1px solid var(--rule);
+  padding: 10px 16px;
+}
+.map-stories {
+  height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.map-stories > div,
+.map-stories > p {
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.map-report {
+  display: block;
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.map-report strong {
+  display: block;
+  margin: 6px 0;
+  font: 640 18px/1.26 var(--serif);
+}
+.map-links {
+  gap: 4px 10px;
+  margin: 9px 0 4px;
+}
+.map-links button {
+  color: var(--green);
+  gap: 3px;
+  font-weight: 550;
+  font-size: 12px;
+  text-align: left;
+}
+.map-links svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+.map-stories small {
+  font-size: 11px;
+}
+.map-timeline {
+  padding: 13px 18px 10px;
+  font-size: 12px;
+}
+.map-timeline > div {
+  gap: 4px;
+}
+.map-timeline button {
+  padding: 7px 9px;
+}
+.map-timeline .map-play {
+  border-radius: 50%;
+  padding: 7px;
+  margin-right: 5px;
+}
+.map-timeline time {
+  margin-left: auto;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.map-timeline .map-history {
+  flex-wrap: nowrap;
+  height: 33px;
+  align-items: end;
+  gap: 3px;
+  margin-top: 8px;
+}
+.map-history i {
+  flex: 1;
+  background: var(--rule);
+  border-radius: 2px 2px 0 0;
+}
+.map-history .in-window {
+  background: var(--accent);
+  opacity: 0.7;
+}
+.map-timeline input {
+  width: 100%;
+  display: block;
+  margin: 2px 0 3px;
+  cursor: pointer;
+}
+.map-range,
+.map-credits {
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.map-credits {
+  margin: 12px 0;
+}
+.map-credits a {
+  display: inline;
+  color: var(--green);
+}
+@media (max-width: 900px) {
+  .map-layout {
+    grid-template-columns: 1fr;
+  }
+  .map-results {
+    contain: none;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .map-stories {
+    height: auto;
+    max-height: 55vh;
+    flex: auto;
+  }
+  .map-find {
+    margin-left: 0;
+  }
+  .map-layers {
+    width: 100%;
+    justify-content: space-around;
+  }
+}
+@media (max-width: 600px) {
+  .news-map {
+    --height: clamp(260px, 38vh, 400px);
+  }
+  .map-title {
+    gap: 9px;
+  }
+  .map-title small {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .map-title h1 {
+    font-size: 34px;
+  }
+  .map-layers button {
+    padding: 7px 4px;
+    font-size: 12px;
+  }
+  .map-layers svg {
+    display: none;
+  }
+  .map-timeline time {
+    width: 100%;
+    margin-top: 5px;
+  }
+  .map-jumps button {
+    font-size: 12px;
+    padding: 6px 7px;
+  }
+}
+
+.map-canvas .news-city {
+  text-align: center;
+  line-height: 18px;
+  color: var(--quiet);
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 0 3px var(--land);
+}
+.news-city span::before {
+  content: '· ';
+  font-weight: 900;
+}

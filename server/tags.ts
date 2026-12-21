@@ -1,3 +1,4 @@
+import { sourceSection } from './genre.ts'
 import { source, story, run, type Source } from './db.ts'
 export const shelves = ['News', 'Blogs', 'YouTube', 'Mastodon', 'Bluesky'] as const
 export function shelf(s: Source) {
@@ -5,6 +6,7 @@ export function shelf(s: Source) {
   if (['YouTube', 'Mastodon', 'Bluesky'].includes(s.kind)) return s.kind
   if (s.category === 'news') return 'News'
   if (s.category === 'article' || s.category === 'opinion') return 'Blogs'
+  if (s.news_section !== 'auto') return 'News'
   const { hostname, pathname } = new URL(s.url)
   if (
     /(^|\.)(substack\.com|medium\.com|hnrss\.org|blogspot\.com|wordpress\.com|simonwillison\.net)$/.test(
@@ -15,6 +17,7 @@ export function shelf(s: Source) {
     /\b(?:blogs?|newsletter|opinion|essays?)\b/i.test(s.name)
   )
     return 'Blogs'
+  if (sourceSection(s) !== 'mixed') return 'News'
   if (/news|nieuws|zeitung|nachrichten|\btimes\b|\bjournal\b/i.test(s.name + ' ' + hostname + pathname))
     return 'News'
   return s.volume >= 3 && !/\/feed\/?$/.test(pathname) ? 'News' : 'Blogs'
