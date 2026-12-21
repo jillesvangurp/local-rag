@@ -47,6 +47,9 @@ for (const [table, fields] of Object.entries({
     "basis TEXT DEFAULT ''",
   ],
   stories: [
+    "section TEXT DEFAULT ''",
+    "genre TEXT DEFAULT ''",
+    "genre_version TEXT DEFAULT ''",
     "overrides TEXT DEFAULT '{}'",
     'visited INTEGER DEFAULT 0',
     'ignore_visit INTEGER DEFAULT 0',
@@ -90,6 +93,7 @@ export type Source = {
   active: number
 }
 export type Story = Entry & {
+  genre: string
   overrides: string
   visited: number
   ignore_visit: number
@@ -133,24 +137,28 @@ export function ingest(id: number, entries: Entry[]) {
     if (old) {
       if (old.fingerprint !== fingerprint)
         run(
-          `update stories set title=?,excerpt=?,image=?,media=?,fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
+          `update stories set title=?,excerpt=?,image=?,media=?,section=?,genre='',genre_version='',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
           e.title,
           e.excerpt,
           e.image,
           e.media,
+          e.section || '',
           fingerprint,
           old.id,
         )
+      else if (e.section !== undefined)
+        run('update stories set section=? where id=? and section<>?', e.section, old.id, e.section)
       continue
     }
     run(
-      `insert into stories(source,title,url,excerpt,image,media,published,arrived,fingerprint,skipped) values(?,?,?,?,?,?,?,?,?,?)`,
+      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped) values(?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       e.title,
       e.url,
       e.excerpt,
       e.image,
       e.media,
+      e.section || '',
       e.published,
       now,
       fingerprint,

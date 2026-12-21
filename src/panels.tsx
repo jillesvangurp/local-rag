@@ -178,6 +178,31 @@ export function Follow({
     </form>
   )
 }
+export function SourceGroup({
+  source,
+  change,
+}: {
+  source: Publisher
+  change: (name: string, args: object) => Promise<void>
+}) {
+  return (
+    <label className="source-group">
+      Group
+      <select
+        className="shelf-choice"
+        aria-label={'Source group for ' + source.name}
+        value={source.assignedShelf}
+        onChange={(e) => change('edit_source', { id: source.id, shelf: e.target.value })}
+      >
+        {groups.map((g) => (
+          <option key={g}>{g}</option>
+        ))}
+        <option value="">{source.assignedShelf ? 'Automatic' : 'Auto · ' + source.shelf}</option>
+      </select>
+    </label>
+  )
+}
+
 export function Priority({
   source,
   change,
@@ -310,17 +335,7 @@ export function Sources({
                   {s.kind} · {s.unread} unread
                 </small>
                 <small>{s.explanation}</small>
-                <select
-                  className="shelf-choice"
-                  aria-label={'Source group for ' + s.name}
-                  value={s.shelf}
-                  onChange={(e) => change('edit_source', { id: s.id, shelf: e.target.value })}
-                >
-                  {groups.map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
-                  <option value="">Automatic</option>
-                </select>
+                <SourceGroup source={s} change={change} />
               </span>
             </div>
             <Priority key={s.id} source={s} change={change} />

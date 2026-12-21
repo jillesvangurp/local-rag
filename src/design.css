@@ -122,13 +122,28 @@ dialog {
 .group-tabs {
   margin: 16px 0 10px;
 }
+.source-group,
+.sources .source-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.research .source-group {
+  margin-top: 12px;
+}
+.source-group .shelf-choice,
 .sources .shelf-choice {
+  border-radius: 6px;
+  color: var(--ink);
+  border: 1px solid var(--rule);
   font-size: 12px;
   background: var(--surface);
   padding: 3px 4px;
   min-height: 26px;
-  margin-top: 5px;
-  width: 110px;
+  margin: 0;
+  width: 119px;
 }
 .facets {
   margin: -9px 0 24px;
@@ -586,4 +601,23 @@ dialog {
   color: var(--green);
   margin-top: 5px;
   line-height: 1.45;
+}
+
+@media (max-width: 1440px) {
+  .tabs {
+    gap: 15px;
+  }
+  .tabs svg {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  .filters {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
 }

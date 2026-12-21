@@ -13,7 +13,7 @@ import {
 import type { People, Explore } from '../server/insights.ts'
 import { tool, type Card, type Article, type Library, type Filter } from './client.ts'
 import { RichText, TagEditor } from './controls.tsx'
-import { Priority } from './panels.tsx'
+import { Priority, SourceGroup } from './panels.tsx'
 
 export function Tldr({ id }: { id: number }) {
   const [text, set] = useState('')
@@ -190,6 +190,7 @@ export function Research({
             {publisher.name} <ArrowUpRight />
           </button>
           <Priority source={publisher} change={change} />
+          <SourceGroup source={publisher} change={change} />
         </section>
       )}
       <section className="analysis">

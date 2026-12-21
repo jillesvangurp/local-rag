@@ -4,13 +4,20 @@ export function shelf(s: Source) {
   if (s.shelf) return s.shelf
   if (['YouTube', 'Mastodon', 'Bluesky'].includes(s.kind)) return s.kind
   if (s.category === 'news') return 'News'
+  if (s.category === 'article' || s.category === 'opinion') return 'Blogs'
+  const { hostname, pathname } = new URL(s.url)
   if (
-    s.category === 'article' ||
-    /substack\.com|simonwillison\.net/.test(s.url) ||
-    (new URL(s.url).pathname.endsWith('/feed') && s.volume < 2)
+    /(^|\.)(substack\.com|medium\.com|hnrss\.org|blogspot\.com|wordpress\.com|simonwillison\.net)$/.test(
+      hostname,
+    ) ||
+    /^blogs?\./.test(hostname) ||
+    /\/(?:blogs?|newsletter|opinion|insights)(?:\/|$)/i.test(pathname) ||
+    /\b(?:blogs?|newsletter|opinion|essays?)\b/i.test(s.name)
   )
     return 'Blogs'
-  return 'News'
+  if (/news|nieuws|zeitung|nachrichten|\btimes\b|\bjournal\b/i.test(s.name + ' ' + hostname + pathname))
+    return 'News'
+  return s.volume >= 3 && !/\/feed\/?$/.test(pathname) ? 'News' : 'Blogs'
 }
 export const normalize = (s: string) =>
   s.trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ').toLowerCase()

@@ -1,3 +1,4 @@
+import { storyType } from './genre.ts'
 import { shelf, tagsOf, normalize } from './tags.ts'
 import {
   cosineSimilarity,
@@ -13,7 +14,12 @@ import { classify, evidence } from './priority.ts'
 import { embedQuery, encoder } from './ai.ts'
 
 type Topic = { name: string; vector: string | null; encoder: string }
-type Item = Story & { v: number[]; publisher: Source & ReturnType<typeof classify>; size: number }
+type Item = Story & {
+  v: number[]
+  publisher: Source & ReturnType<typeof classify>
+  size: number
+  type: string
+}
 export const views = [
   'home',
   'all',
@@ -49,19 +55,25 @@ const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const rows = all<
     Story & { size: number }
-  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,summary,tags,overrides,entities,quality,
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,section,genre,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from stories order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
     all<Source>('select * from sources').map((s) => [
       s.id,
-      { ...s, shelf: shelf(s), ...classify(s, stats.get(s.id)) },
+      { ...s, assignedShelf: s.shelf, shelf: shelf(s), ...classify(s, stats.get(s.id)) },
     ]),
   )
   const items = rows.map((s) => {
     const publisher = publishers.get(s.source)!
     const tags = tagsOf(s.tags, publisher.labels, s.overrides)
-    return { ...s, tags: JSON.stringify(tags), v: vec(s), publisher }
+    return {
+      ...s,
+      tags: JSON.stringify(tags),
+      v: vec(s),
+      publisher,
+      type: storyType({ ...s, publisher }),
+    }
   })
   const topics = all<Topic>('select * from topics order by name').map((t) => ({
     name: t.name,
@@ -96,15 +108,7 @@ function match(s: Item, t: { name: string; v: number[] }) {
       .includes(t.name.toLowerCase()) || similarity(s.v, t.v) >= 0.38
   )
 }
-export const categories = ['auto', 'news', 'social', 'article', 'video'] as const
-function category(s: Item) {
-  if (s.publisher.category !== 'auto') return s.publisher.category
-  if (s.publisher.kind === 'YouTube' || /^(www\.)?(youtube\.com|youtu\.be)$/.test(hostname(s.url)))
-    return 'video'
-  if (['Mastodon', 'Bluesky'].includes(s.publisher.kind)) return 'social'
-  if (s.size > 6200 || (s.size > 1600 && s.publisher.volume < 8)) return 'article'
-  return 'news'
-}
+export const categories = ['auto', 'news', 'opinion', 'social', 'article', 'video'] as const
 function done(s: Item) {
   return s.seen || s.visited || s.skipped
 }
@@ -117,8 +121,20 @@ function expired(s: Item) {
       ['Atom', 'RSS', 'Website'].includes(s.publisher.kind))
   )
     return false
-  const days: Record<string, number> = { news: 4, social: 2, article: 90, video: 90 }
-  return Date.now() - s.published > day * days[category(s)]
+  // Keep short posts from fast-moving digests on their original short shelf life.
+  const brief =
+    s.type === 'article' &&
+    s.publisher.category !== 'article' &&
+    (s.publisher.mode === 'digest' || s.publisher.volume >= 3) &&
+    s.size <= 6200
+  const days: Record<string, number> = {
+    news: 4,
+    opinion: 4,
+    social: 2,
+    article: brief ? 4 : 90,
+    video: 90,
+  }
+  return Date.now() - s.published > day * days[s.type]
 }
 function card(s: Item, reason = '', group: number[] = []) {
   return {
@@ -139,7 +155,7 @@ function card(s: Item, reason = '', group: number[] = []) {
     read: !!(s.seen || s.visited),
     visited: !!s.visited,
     skipped: !!s.skipped,
-    category: category(s),
+    category: s.type,
     vote: s.vote,
     tags: JSON.parse(s.tags) as string[],
     entities: JSON.parse(s.entities) as string[],
@@ -169,6 +185,7 @@ export function info() {
         site: p.site,
         url: p.url,
         shelf: p.shelf,
+        assignedShelf: p.assignedShelf,
         tags: JSON.parse(p.labels) as string[],
         category: p.category,
         priority: p.priority,
@@ -283,7 +300,7 @@ export async function browse(f: Filter = {}) {
     }
     if (view === 'saved' ? !s.saved : !s.publisher.active) return false
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
-    if (f.category && category(s) !== f.category) return false
+    if (f.category && s.type !== f.category) return false
     if (view === 'skipped' && !s.skipped) return false
     if (view === 'queue' && (done(s) || expired(s))) return false
     if (

@@ -237,6 +237,7 @@ test('source tags are inherited and story overrides survive retagging and negati
     (await browse({ view: 'all', tags: ['solar'] })).stories.map((s) => s.id),
     [2],
   )
+  await execute('edit_source', { id: 2, shelf: 'News' })
   await execute('edit_source', { id: 1, shelf: 'Blogs' })
   assert.equal((await browse({ view: 'all', shelf: 'Blogs' })).stories.length, 2)
   await execute('tag', { target: 'source', id: 1, name: 'reader picks', action: 'remove' })
@@ -274,4 +275,67 @@ test('Qwen research restricts links and names to evidence, coalesces requests an
   run("update stories set body='Revised report'")
   assert.deepEqual(await get('tldr'), { markdown: '**New text**' })
   assert.equal(calls, 4)
+})
+
+test('publisher groups keep blog posts out of News and section labels split mixed newsrooms', async () => {
+  const rss = parseFeed(
+    '<rss><channel><item><title>A city plan</title><link>https://paper.test/a</link><category>Local</category><category>Opinion</category></item></channel></rss>',
+    'https://paper.test/feed',
+  )
+  const atom = parseFeed(
+    '<feed><entry><title>Eine Idee</title><link href="https://paper.test/b"/><category term="Kommentar"/></entry></feed>',
+    'https://paper.test/atom',
+  )
+  assert.equal(atom.entries[0].section, 'opinion')
+  await execute('edit_source', { id: 1, shelf: 'News', category: 'news' })
+  ingest(1, [
+    ...rss.entries,
+    ...atom.entries,
+    { ...entry(1), title: 'Poll shows shift in public opinion' },
+    { ...entry(2), url: 'https://paper.test/opinion/letters' },
+    { ...entry(3), title: 'Opinie: onze stad' },
+    { ...entry(4), title: 'Review: the new camera' },
+  ])
+  ingest(2, [entry(5)])
+  assert.equal(info().sources.find((s) => s.id === 2)?.shelf, 'Blogs')
+  const find = (category: string) =>
+    browse({ view: 'all', category }).then((p) => p.stories.map((s) => s.title))
+  assert.deepEqual(await find('news'), ['Poll shows shift in public opinion'])
+  assert.equal((await find('article')).length, 2)
+  assert.equal((await find('opinion')).length, 4)
+  assert.equal((await browse({ view: 'all', source: 1 })).stories.length, 6)
+  await execute('edit_source', { id: 1, shelf: 'Blogs' })
+  assert.deepEqual(await find('news'), [])
+  assert.equal(info().sources.find((s) => s.id === 1)?.assignedShelf, 'Blogs')
+  await execute('edit_source', { id: 1, shelf: '' })
+  assert.equal((await find('news')).length, 1)
+  ingest(1, [{ ...rss.entries[0], section: '' }])
+  assert.equal((await find('news')).length, 2)
+})
+
+test('Qwen only classifies fresh undecided news, reusing cached results until text changes', async (t) => {
+  const { classifyHeadlines } = await import('../server/ai.ts')
+  await execute('edit_source', { id: 1, shelf: 'News' })
+  ingest(1, [entry(1), entry(2, 7), { ...entry(3), title: 'Editorial: a letter' }, entry(4)])
+  ingest(2, [entry(5)])
+  run('update stories set visited=1 where id=4')
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, opts?: RequestInit) => {
+    const payload = JSON.parse(String(opts?.body))
+    assert.deepEqual(Object.keys(JSON.parse(payload.messages[1].content)), ['s0'])
+    return Response.json({
+      message: {
+        content: JSON.stringify({ s0: { cue: 'Dispatch', genre: calls++ ? 'news' : 'opinion' } }),
+      },
+    })
+  })
+  assert.equal(await classifyHeadlines(), 1)
+  assert.equal((await browse({ category: 'opinion', view: 'all' })).stories.length, 2)
+  assert.equal(await classifyHeadlines(), 0)
+  ingest(1, [entry(1)])
+  assert.equal(await classifyHeadlines(), 0)
+  ingest(1, [{ ...entry(1), title: 'New report' }])
+  assert.equal(await classifyHeadlines(), 1)
+  assert.equal(story(1)?.genre, 'news')
+  assert.equal(calls, 2)
 })

@@ -24,8 +24,9 @@ export function tool<T>(name: string, args: object = {}) {
 }
 export const types: Record<string, string> = {
   news: 'News',
+  opinion: 'Opinion',
   social: 'Social posts',
-  article: 'Long reads',
+  article: 'Articles',
   video: 'Videos',
 }
 export const priorityNames = [

@@ -24,7 +24,7 @@ const filter = z.object({
   query: z.string().trim().max(250).optional(),
   topic: name.optional(),
   source: id.optional(),
-  category: z.enum(['news', 'social', 'article', 'video']).optional(),
+  category: category.exclude(['auto']).optional(),
   unread: z.boolean().optional(),
   latest: z.boolean().optional(),
   oldest: z.boolean().optional(),
@@ -77,7 +77,7 @@ export const tools: Record<string, Tool> = {
     },
   ),
   browse: tool(
-    'Find stories by semantic query, tracked topic, source ID or class. home ranks unread, quiet lists all priority 5 items, queue orders unread oldest first, all includes seen and skipped.',
+    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. home ranks unread, quiet lists all priority 5 items, queue orders unread oldest first, all includes seen and skipped.',
     filter,
     browse,
   ),

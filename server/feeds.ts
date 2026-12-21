@@ -1,9 +1,11 @@
+import { sectionGenre } from './genre.ts'
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
 import { XMLParser } from 'fast-xml-parser'
 import { download, web, type RequestPolicy } from './net.ts'
 
 export type Entry = {
+  section?: string
   title: string
   url: string
   excerpt: string
@@ -86,6 +88,7 @@ export function parseFeed(xml: string, url: string): Feed {
     )
     const src = img?.['@url'] || body.querySelector('img')?.getAttribute('src')
     entries.push({
+      section: sectionGenre(list(item.category).map((v) => unescapeXml(val(v?.['@term'] || v)))),
       title: title.slice(0, 400),
       url: href,
       excerpt,

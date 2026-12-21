@@ -33,6 +33,7 @@ import {
   PlayCircle,
   Globe2,
   ScrollText,
+  PenLine,
   MessagesSquare,
   Clapperboard,
   BookOpen,
@@ -54,7 +55,16 @@ import {
   age,
 } from './client.ts'
 import { RefreshAll, SourceRefresh } from './refresh.tsx'
-import { Chat, Dialog, Logo, Settings as Preferences, Follow, Sources, Priority } from './panels.tsx'
+import {
+  Chat,
+  Dialog,
+  Logo,
+  Settings as Preferences,
+  Follow,
+  Sources,
+  Priority,
+  SourceGroup,
+} from './panels.tsx'
 const nav = [
   ['home', 'For you', Newspaper],
   ['quiet', 'Never miss', Star],
@@ -65,7 +75,7 @@ const nav = [
   ['history', 'History', History],
   ['skipped', 'Skipped', SkipForward],
 ] as const
-const classIcons = [Globe2, MessagesSquare, ScrollText, Clapperboard]
+const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard]
 const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 type Suggestion = { name: string; url: string; via: string; independent?: boolean }
 function Photo({ s }: { s: Card }) {
@@ -570,7 +580,13 @@ function App() {
                   <button
                     className="group-link"
                     title={'Browse ' + group}
-                    onClick={() => go({ shelf: group, view: 'queue' })}
+                    onClick={() =>
+                      go({
+                        shelf: group,
+                        view: 'queue',
+                        category: group === 'News' ? 'news' : undefined,
+                      })
+                    }
                   >
                     <Icon />
                     {group}
@@ -800,6 +816,7 @@ function App() {
               All posts
             </button>
             <button onClick={() => popup('sources', selected.name)}>Manage</button>
+            <SourceGroup source={selected} change={change} />
             <Priority source={selected} key={selected.id} change={change} />
           </div>
         )}
@@ -924,7 +941,8 @@ function App() {
                 ? 'Start your reading list'
                 : filter.view === 'quiet' && !lib?.sources.some((s) => s.priority === 5)
                   ? 'Choose your must-reads'
-                  : filter.tags?.length ||
+                  : filter.category ||
+                      filter.tags?.length ||
                       filter.excludeTags?.length ||
                       filter.query ||
                       (filter.minPriority || 1) > 1
@@ -941,6 +959,10 @@ function App() {
             ) : (filter.minPriority || 1) > 1 ? (
               <button className="outline" onClick={() => go({ ...filter, minPriority: 1 })}>
                 Show all priorities
+              </button>
+            ) : filter.category && lib?.total ? (
+              <button className="outline" onClick={() => go({ ...filter, category: undefined })}>
+                Show all types
               </button>
             ) : !lib?.total ? (
               <>
