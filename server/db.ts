@@ -1,0 +1,257 @@
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { dirname } from 'node:path'
+import { fetchFeed, type Entry } from './feeds.ts'
+import { web } from './net.ts'
+
+export const day = 86400000
+export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+const file = process.env.READER_DB || 'data/daybook.sqlite'
+mkdirSync(dirname(file), { recursive: true })
+export const db = new DatabaseSync(file)
+db.exec(`
+ PRAGMA journal_mode=WAL;
+ PRAGMA busy_timeout=5000;
+ PRAGMA foreign_keys=ON;
+ CREATE TABLE IF NOT EXISTS sources(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, url TEXT UNIQUE, site TEXT, kind TEXT, selector TEXT,
+ mode TEXT, volume REAL DEFAULT 0, etag TEXT, modified TEXT, checked INTEGER DEFAULT 0,
+ due INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, error TEXT DEFAULT '', active INTEGER DEFAULT 1);
+ CREATE TABLE IF NOT EXISTS stories(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, source INTEGER REFERENCES sources(id), url TEXT, title TEXT, excerpt TEXT,
+ published INTEGER, arrived INTEGER, image TEXT, media TEXT, fingerprint TEXT,
+ body TEXT DEFAULT '', links TEXT DEFAULT '[]', extracted INTEGER DEFAULT 0,
+ summary TEXT DEFAULT '', tags TEXT DEFAULT '[]', entities TEXT DEFAULT '[]', quality REAL DEFAULT 0.5,
+ analysis TEXT DEFAULT '', vector TEXT, encoder TEXT, seen INTEGER DEFAULT 0, saved INTEGER DEFAULT 0,
+ vote INTEGER DEFAULT 0, voted INTEGER DEFAULT 0, UNIQUE(source,url));
+ CREATE INDEX IF NOT EXISTS recent ON stories(published);
+ CREATE TABLE IF NOT EXISTS topics(name TEXT PRIMARY KEY COLLATE NOCASE, vector TEXT, encoder TEXT);
+ CREATE TABLE IF NOT EXISTS history(source INTEGER, url TEXT, expires INTEGER, PRIMARY KEY(source,url));
+`)
+db.exec(`CREATE TABLE IF NOT EXISTS firefox(profile TEXT,updated INTEGER,error TEXT);
+INSERT INTO firefox SELECT '',0,'' WHERE NOT EXISTS (SELECT 1 FROM firefox);`)
+for (const [table, fields] of Object.entries({
+  sources: ["category TEXT DEFAULT 'auto'", 'cutoff INTEGER DEFAULT 0'],
+  stories: ['visited INTEGER DEFAULT 0', 'ignore_visit INTEGER DEFAULT 0', 'skipped INTEGER DEFAULT 0'],
+})) {
+  const cols = db.prepare('pragma table_info(' + table + ')').all()
+  for (const f of fields)
+    if (!cols.some((c) => c.name === f.split(' ')[0]))
+      db.exec('alter table ' + table + ' add column ' + f)
+}
+export const all = <T>(q: string, ...args: SQLInputValue[]) => db.prepare(q).all(...args) as T[]
+export const one = <T>(q: string, ...args: SQLInputValue[]) =>
+  db.prepare(q).get(...args) as T | undefined
+export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
+export type Source = {
+  category: string
+  cutoff: number
+  id: number
+  name: string
+  url: string
+  site: string
+  kind: string
+  mode: string
+  volume: number
+  selector: string
+  etag: string
+  modified: string
+  checked: number
+  due: number
+  error: string
+  failures: number
+  active: number
+}
+export type Story = Entry & {
+  visited: number
+  ignore_visit: number
+  skipped: number
+  fingerprint: string
+  id: number
+  source: number
+  arrived: number
+  body: string
+  links: string
+  extracted: number
+  summary: string
+  tags: string
+  entities: string
+  quality: number
+  analysis: string
+  vector: string | null
+  encoder: string | null
+  seen: number
+  saved: number
+  vote: number
+  voted: number
+}
+export const source = (id: number) => one<Source>('select * from sources where id=?', id)
+export const story = (id: number) => one<Story>('select * from stories where id=?', id)
+export const sources = () =>
+  all<Source>('select * from sources where active=1 order by name collate nocase')
+export const priority = (s: Source) =>
+  s.mode === 'auto' ? (s.volume <= 1 ? 'always' : s.volume >= 8 ? 'digest' : 'normal') : s.mode
+export function ingest(id: number, entries: Entry[]) {
+  const cutoff = source(id)?.cutoff || 0
+  let added = 0
+  const now = Date.now()
+  for (const e of entries) {
+    if (e.published < now - 90 * day || one('select 1 from history where source=? and url=?', id, e.url))
+      continue
+    const fingerprint = hash(e.title + '\n' + e.excerpt)
+    const old = one<Pick<Story, 'id' | 'fingerprint'>>(
+      'select id,fingerprint from stories where source=? and url=?',
+      id,
+      e.url,
+    )
+    if (old) {
+      if (old.fingerprint !== fingerprint)
+        run(
+          `update stories set title=?,excerpt=?,image=?,media=?,fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
+          e.title,
+          e.excerpt,
+          e.image,
+          e.media,
+          fingerprint,
+          old.id,
+        )
+      continue
+    }
+    run(
+      `insert into stories(source,title,url,excerpt,image,media,published,arrived,fingerprint,skipped) values(?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      e.title,
+      e.url,
+      e.excerpt,
+      e.image,
+      e.media,
+      e.published,
+      now,
+      fingerprint,
+      e.published <= cutoff ? now : 0,
+    )
+    added++
+  }
+  return added
+}
+
+type FeedResult = NonNullable<Awaited<ReturnType<typeof fetchFeed>>>
+function store(id: number, f: FeedResult) {
+  const now = Date.now()
+  const times = f.entries.map((e) => e.published)
+  const sample = times.sort((a, b) => b - a).slice(0, 12)
+  const span = (Math.max(...sample) - Math.min(...sample)) / day
+  const volume = sample.length / Math.max(1, span)
+  const added = ingest(id, f.entries)
+  run(
+    'update sources set volume=?,etag=?,modified=?,checked=?,due=?,failures=0,error=? where id=?',
+    volume,
+    f.etag,
+    f.modified,
+    now,
+    now + (volume >= 8 ? 30 : volume > 1 ? 60 : 180) * 60000,
+    '',
+    id,
+  )
+  return added
+}
+export async function follow(
+  input: string,
+  mode = 'auto',
+  name = '',
+  selector = '',
+  category = 'auto',
+  fresh = false,
+) {
+  const f = await fetchFeed(input, selector)
+  if (!f) throw Error('No feed returned')
+  const site = web(input) || f.url
+  const id = one<{ id: number }>(
+    `insert into sources(name,url,site,kind,selector,mode) values(?,?,?,?,?,?)
+ on conflict(url) do update set active=1, mode=excluded.mode, selector=excluded.selector,
+ name=case when ?='' then sources.name else excluded.name end returning id`,
+    (name || f.name).slice(0, 90),
+    f.url,
+    site,
+    f.kind,
+    selector,
+    mode,
+    name,
+  )!.id
+  run('update sources set category=? where id=?', category, id)
+  const added = store(id, f)
+  if (fresh) catchUp(id)
+  return { id, name: source(id)!.name, added }
+}
+export function catchUp(id: number) {
+  const now = Date.now()
+  if (!source(id)) throw Error('Unknown source')
+  run('update sources set cutoff=? where id=?', now, id)
+  return run(
+    'update stories set skipped=? where source=? and seen=0 and visited=0 and skipped=0 and saved=0',
+    now,
+    id,
+  ).changes
+}
+const jobs = new Map<number, Promise<number>>()
+async function update(s: Source) {
+  try {
+    const headers: Record<string, string> = {}
+    if (s.etag) headers['If-None-Match'] = s.etag
+    if (s.modified) headers['If-Modified-Since'] = s.modified
+    const f = await fetchFeed(s.url, s.selector, headers, false)
+    if (f) return store(s.id, f)
+    run(
+      "update sources set checked=?,due=?,failures=0,error='' where id=?",
+      Date.now(),
+      Date.now() + (s.volume >= 8 ? 30 : 180) * 60000,
+      s.id,
+    )
+  } catch (error) {
+    run(
+      'update sources set checked=?,due=?,error=?,failures=failures+1 where id=?',
+      Date.now(),
+      Date.now() + Math.min(day, 900000 * 2 ** s.failures),
+      String(error).slice(0, 200),
+      s.id,
+    )
+  }
+  return 0
+}
+export async function refresh(id?: number, force = false) {
+  const pending = sources().filter((s) => (!id || id === s.id) && (force || s.due <= Date.now()))
+  let added = 0
+  async function worker() {
+    for (let s; (s = pending.shift());) {
+      const key = s.id
+      if (!jobs.has(key))
+        jobs.set(
+          key,
+          update(s).finally(() => jobs.delete(key)),
+        )
+      const count = await jobs.get(key)!
+      added += count
+    }
+  }
+  await Promise.all([worker(), worker(), worker()])
+  return {
+    added,
+    errors: sources()
+      .filter((s) => s.error && (!id || s.id === id))
+      .map((s) => s.name + ': ' + s.error),
+  }
+}
+export function prune(now = Date.now()) {
+  run('delete from history where expires<?', now)
+  run(`update stories set body='',links='[]' where saved=0 and arrived<? and body!=''`, now - 30 * day)
+  const expired =
+    'saved=0 and (arrived<? or ((seen>0 or visited=1 or skipped>0) and arrived<?)) and voted<?'
+  const cutoffs = [now - 90 * day, now - 30 * day, now - 180 * day]
+  run(
+    'insert or replace into history select source,url,? from stories where ' + expired,
+    now + 90 * day,
+    ...cutoffs,
+  )
+  run('delete from stories where ' + expired, ...cutoffs)
+}

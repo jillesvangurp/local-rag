@@ -1,0 +1,44 @@
+import type { browse, info, details, Filter } from '../server/rank.ts'
+import type { health } from '../server/ai.ts'
+import type { historySettings } from '../server/history.ts'
+export type Library = ReturnType<typeof info> & { ai: Awaited<ReturnType<typeof health>> }
+export type Publisher = Library['sources'][number]
+export type Page = Awaited<ReturnType<typeof browse>>
+export type Card = ReturnType<typeof details>
+export type Article = Card & { text: string; extracted: boolean; related: Card[] }
+export type History = ReturnType<typeof historySettings>
+export type { Filter }
+export async function request<T>(url: string, body?: object): Promise<T> {
+  const res = await fetch(
+    '/api/' + url,
+    body
+      ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      : {},
+  )
+  const data = await res.json()
+  if (!res.ok) throw Error(data.error || res.statusText)
+  return data
+}
+export function tool<T>(name: string, args: object = {}) {
+  return request<T>('tool/' + name, args)
+}
+export const types: Record<string, string> = {
+  news: 'News',
+  social: 'Social posts',
+  article: 'Long reads',
+  video: 'Videos',
+}
+export const modes: Record<string, string> = {
+  auto: 'Automatic',
+  always: 'Never miss',
+  normal: 'Standard',
+  digest: 'High volume',
+}
+export const age = (time: number) => {
+  const minutes = Math.floor((Date.now() - time) / 60000)
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return minutes + 'm ago'
+  if (minutes < 1440) return Math.floor(minutes / 60) + 'h ago'
+  if (minutes < 10080) return Math.floor(minutes / 1440) + 'd ago'
+  return new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}

@@ -1,0 +1,89 @@
+# Daybook
+
+Daybook is a single-user news reader. It combines a chronological inbox, a ranked edition, and a local Qwen chat. The browser and MCP clients share one SQLite library.
+
+## Start
+
+Use Node 24.12 or newer, npm, and Ollama. On macOS, install Ollama with `brew install ollama`.
+
+```sh
+nvm use
+npm ci
+npm run build
+npm run local
+```
+
+Open [Daybook](http://127.0.0.1:4317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `all-minilm`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
+
+## Start reading
+
+1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. Daybook tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. Video and audio open at the publisher.
+2. **Never miss** protects occasional authors. Automatic priority estimates frequency from the latest 12 items. At most one post per day gets protected. Eight or more per day gets a stronger repetition penalty. Change the priority and class in Manage sources.
+3. **Reading queue** shows unread items oldest first. Click a source to work through it in order. Catch up skips its existing backlog, excluding saved stories. Use Start with future posts only when adding a channel you already follow.
+4. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Use All stories for the unfiltered archive. **Discover** gives more weight to stories unlike recent reads and rotates independent publications alongside sites linked by your sources. This encourages variety but cannot establish whether a story is accurate or politically balanced.
+5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
+6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back.
+
+### Bulk import
+
+```sh
+npm run import -- ~/Downloads/subscriptions.opml
+npm run import -- ~/Downloads/following_accounts.csv --fresh
+```
+
+The importer also takes a text file with one URL per line. It skips known URLs. It creates local subscriptions only. Lists are snapshots, so refresh them separately when your follows change on the original service. Keep personal exports outside Git.
+
+### Firefox
+
+In Firefox open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:4317/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs to the reader. It runs on page load at this exact address. Firefox removes temporary extensions on restart. A visit can be a quick look. It does not prove a video was watched or an article finished. Other URL variants and devices may not match.
+
+Alternatively, if the reader process has access to a local Firefox profile, select it under Settings. Every 15 minutes Daybook compares the story URLs to a read-only view of `places.sqlite`, discarding unrelated URLs. Profile matching is off by default. To undo, remove the add-on if loaded, then clear matches in Settings. Explicitly marking a story unread prevents automatic matching for it.
+
+## Connect an assistant
+
+Keep Daybook running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:4317/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
+
+```sh
+npm run --silent mcp:config
+```
+
+The stdio bridge uses the same running server and never opens a second library. Regenerate the paths after moving the checkout or changing the Node installation. Use a supported private connection such as [OpenAI Secure MCP Tunnel](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) for ChatGPT where available. Daybook has no public listener, authentication layer or built-in tunnel.
+
+Try “Show me unread long reads from occasional publishers”, “What other sources cover this story?” or “Follow the blog at this URL and skip its backlog.”
+
+| Tools | Purpose |
+| --- | --- |
+| `library`, `browse` | List sources and topics, filter by class or reading state, and search. Use offset and limit to page. |
+| `article`, `summarize`, `discover_sources` | Read text and related stories, select excerpts, and suggest publications. |
+| `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. |
+
+The browser uses `POST /api/tool/<name>` with the same JSON arguments. For example, with the server running, this returns up to five unread videos in publication order.
+
+```sh
+curl -sS -H 'Content-Type: application/json' \
+  -d '{"view":"queue","category":"video","limit":5}' \
+  http://127.0.0.1:4317/api/tool/browse
+```
+
+An empty queue returns `{"stories":[],"more":false}`.
+
+Local chat asks you to apply changes before executing them. MCP clients can execute writes directly, so use trusted clients and enable their confirmation controls. Connected assistants may send tool results to their provider. Treat fetched text as untrusted. Firefox controls and raw browser history are outside the model tools. Read flags, including matches, are visible on stories.
+
+## Local data and processing
+
+- The Node server binds to loopback. Keep it private. Other processes on your computer can reach the API. Feed, article, image and favicon requests run through the server and contact public publishers. Reader text is rendered as plain text. The proxy checks public addresses on each redirect, limits response size and accepts only standard HTTP and HTTPS ports.
+- The scheduler runs while the server is open. It uses conditional requests when available, backs off after failures, and skips unchanged title and feed text. Querylight combines BM25 and vector ranking over titles and feed text. Stored embeddings are reused for related stories, grouping and feedback.
+- Background generation considers up to four recent items per publisher, one per video channel, and social posts on demand. Saved items can also be queued. Qwen chooses excerpts from the supplied text and proposes tags, names and a quality score. A feed excerpt is used when full text is unavailable. Model labels and chat responses can be wrong.
+- News leaves the main queue after four days, social posts after two, and long reads and videos after 90. Protected and saved stories bypass these display cutoffs. The archive keeps ordinary unread items for 90 days from ingestion and read, visited, or skipped items for 30. Ratings extend retention for 180 days from the vote. Unsaved extracted bodies expire at 30 days. A URL record lasts another 90 days after deletion to suppress reimports.
+- SQLite lives in `data/daybook.sqlite` by default. Override with `READER_DB`. Stop the reader before copying the database and any adjacent WAL files, or use SQLite's backup command. Model files live in Ollama's store. Chat history stays in the open panel.
+
+## Verify
+
+```sh
+npm test
+npm run build
+npx playwright install chromium
+npm run test:browser
+```
+
+Tests use temporary databases. The browser test can use an existing Chromium executable via `CHROMIUM`. To test the API manually without scheduled refresh or AI work, set `READER_NO_WORKERS=1`.

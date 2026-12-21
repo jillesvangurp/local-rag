@@ -1,0 +1,177 @@
+import { test, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { tmpdir } from 'node:os'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { JSDOM } from 'jsdom'
+import { parseFeed, htmlFeed, sourceURL, type Entry } from '../server/feeds.ts'
+import { download, publicIP, web } from '../server/net.ts'
+
+process.env.READER_DB = ':memory:'
+const { ingest, story, run, db, prune, day, catchUp } = await import('../server/db.ts')
+const { browse, info, related, suggestions } = await import('../server/rank.ts')
+const { sentences, selectQuotes, encoder, candidates } = await import('../server/ai.ts')
+const { execute } = await import('../server/tools.ts')
+const { matchHistory } = await import('../server/history.ts')
+
+const entry = (n: number, age = 0): Entry => ({
+  title: 'Dispatch ' + n,
+  url: 'https://example.net/' + n,
+  excerpt: '',
+  published: Date.now() - day * age,
+  image: '',
+  media: '',
+})
+beforeEach(() => {
+  db.exec(`delete from stories;delete from sources;delete from topics;delete from history;delete from sqlite_sequence;
+ insert into sources(id,name,url,site,mode,kind,volume) values
+ (1,'Quiet','https://quiet.com/rss','https://quiet.com/','auto','RSS',0.1),
+ (2,'Firehose','https://hnrss.org/frontpage','https://hnrss.org/','digest','RSS',70),
+ (3,'Social','https://social.net/@alice.rss','https://social.net/','normal','Mastodon',2),
+ (4,'Channel','https://youtube.com/feeds/videos.xml','https://youtube.com/','normal','YouTube',3);`)
+})
+test('RSS, Atom, Mastodon and YouTube parsing', () => {
+  const feed = parseFeed(
+    '<rss><channel><title>Author</title><item><description><![CDATA[<p>A</p><p>B</p>]]></description><link>https://social.net/@alice/1?utm_medium=r</link><enclosure type="image/jpeg" url="https://social.net/p.jpg"/></item></channel></rss>',
+    sourceURL('@alice@social.net'),
+  )
+  assert.equal(feed.kind, 'Mastodon')
+  assert.equal(feed.entries[0].title, 'A B')
+  assert.equal(feed.entries[0].url, 'https://social.net/@alice/1')
+  assert.equal(feed.entries[0].image, 'https://social.net/p.jpg')
+  const video = parseFeed(
+    '<feed><title>Science</title><entry><link rel="alternate" href="https://www.youtube.com/watch?v=test"/><title>Cats &amp; Dogs</title><media:group><media:thumbnail url="https://i.ytimg.com/test.jpg"/></media:group></entry></feed>',
+    sourceURL('youtube.com/channel/UCabc'),
+  )
+  assert.equal(video.kind, 'YouTube')
+  assert.equal(video.entries[0].media, 'https://www.youtube.com/watch?v=test')
+  assert.equal(video.entries[0].title, 'Cats & Dogs')
+  assert.equal(
+    sourceURL('youtube.com/playlist?list=PLabc'),
+    'https://www.youtube.com/feeds/videos.xml?playlist_id=PLabc',
+  )
+  assert.throws(() => parseFeed('<!ENTITY x SYSTEM "x">', 'https://sample.org/rss'))
+})
+test('HTML fallback uses unique article links and supports custom selectors', () => {
+  const doc = new JSDOM(
+    '<nav><a href="/news">Navigate to news</a></nav><h2><a href="/a">A sufficiently long title</a></h2><h2><a href="/a">A sufficiently long title</a></h2><a class="note" href="/short">Note</a>',
+  ).window.document
+  assert.deepEqual(
+    htmlFeed(doc, 'https://site.test/').entries.map((e) => e.url),
+    ['https://site.test/a'],
+  )
+  assert.equal(htmlFeed(doc, 'https://site.test/', '.note').entries[0].title, 'Note')
+})
+test('network boundary rejects local destinations and credentials', async () => {
+  for (const a of ['::1', '127.0.0.1', '169.254.169.254', '10.1.1.1', '::ffff:192.168.1.1', '0.0.0.0'])
+    assert.equal(publicIP(a), false)
+  assert.equal(web('https://user:pass@example.org'), '')
+  assert.equal(web('javascript:alert(1)'), '')
+  await assert.rejects(download('http://127.1/'), /reserved/)
+})
+test('incremental ingestion preserves user state and only invalidates changed text', () => {
+  const e = entry(0)
+  assert.equal(ingest(1, [e]), 1)
+  run("update stories set saved=1,summary='Summary',vector='[1,2]',body='Long',seen=10")
+  assert.equal(ingest(1, [e]), 0)
+  assert.equal(story(1)?.summary, 'Summary')
+  assert.equal(story(1)?.vector, '[1,2]')
+  ingest(1, [{ ...e, title: 'Updated' }])
+  assert.equal(story(1)?.vector, null)
+  assert.equal(story(1)?.summary, '')
+  assert.equal(story(1)?.seen, 10)
+  assert.equal(story(1)?.saved, 1)
+})
+test('shelf lives, channel order, skip, catch up and Firefox matching', async () => {
+  ingest(1, [entry(1, 30)])
+  ingest(2, [entry(2, 5)])
+  ingest(3, [entry(3, 3)])
+  ingest(4, [entry(4, 1), entry(5, 20)])
+  assert.deepEqual(
+    (await browse({ view: 'queue' })).stories.map((s) => s.id),
+    [1, 5, 4],
+  )
+  assert.equal(info().quiet, 1)
+  assert.equal((await browse({ view: 'all' })).stories.length, 5)
+  assert.equal((await browse({ category: 'video', view: 'queue', latest: true })).stories[0].id, 4)
+  await execute('feedback', { id: 4, action: 'skip' })
+  assert.equal(story(4)?.vote, 0)
+  assert.equal(catchUp(4), 1)
+  ingest(4, [entry(6, 0.5)])
+  assert.equal((await browse({ view: 'queue', source: 4 })).stories.length, 0)
+  run('update stories set visited=1 where id=1')
+  assert.equal(info().quiet, 0)
+  await execute('feedback', { id: 1, action: 'unread' })
+  assert.equal(info().quiet, 1)
+  assert.equal(story(1)?.ignore_visit, 1)
+  assert.equal(candidates(50).filter((s) => s.source === 4).length, 0)
+})
+test('feedback, diversity and related coverage use local vectors', async () => {
+  ingest(2, [entry(1), entry(2), entry(3)])
+  ingest(3, [entry(4)])
+  run("update stories set encoder=?,vector='[1,0]'", encoder)
+  run("update stories set vector='[0,1]' where id=2")
+  assert.ok(related(1).some((s) => s.id === 4))
+  assert.equal(
+    (await browse()).stories.filter((s) => s.group.includes(4) || (s.id === 4 && s.group.length)).length,
+    1,
+  )
+  await execute('feedback', { id: 2, action: 'like' })
+  assert.equal((await browse()).stories[0].id, 2)
+  await execute('feedback', { id: 2, action: 'dislike' })
+  assert.ok(!(await browse()).stories.some((s) => s.id === 2))
+  await execute('topic', { name: 'Dispatch 3', action: 'track' })
+  assert.equal(info().topics[0].count, 1)
+  assert.equal((await browse({ topic: 'Dispatch 3' })).stories.length, 1)
+  run(`update stories set links='["https://www.fresh.com/post"]' where id=3`)
+  assert.ok(suggestions().some((d) => d.name === 'fresh.com'))
+})
+test('expiry preserves saved and recent votes and prevents resurrection', async () => {
+  ingest(1, [entry(1), entry(2), entry(3), entry(4)])
+  await execute('feedback', { id: 1, action: 'save' })
+  await execute('feedback', { id: 2, action: 'like' })
+  await execute('feedback', { id: 3, action: 'read' })
+  prune(Date.now() + 31 * day)
+  assert.equal(story(3), undefined)
+  assert.equal(ingest(1, [entry(3)]), 0)
+  prune(Date.now() + 91 * day)
+  assert.equal(story(4), undefined)
+  assert.ok(story(2))
+  prune(Date.now() + 181 * day)
+  assert.equal(story(2), undefined)
+  assert.ok(story(1))
+})
+test('extractive summaries can only contain supplied sentences', () => {
+  const source =
+    'The judge imposed a sentence on the defendant. The witnesses left the courtroom a few minutes later.'
+  const options = sentences(source)
+  assert.equal(selectQuotes(options, [1, 1, 99]), options[1])
+  assert.equal(selectQuotes(options, [-1]), options[0])
+  assert.ok(source.includes(selectQuotes(options, [0])))
+})
+test('Firefox intersection drops non-matches and ignores hidden and unvisited URLs', () => {
+  const path = mkdtempSync(join(tmpdir(), 'daybook-'))
+  try {
+    const file = join(path, 'places.sqlite')
+    const places = new DatabaseSync(file)
+    places.exec(`create table moz_places(url text,last_visit_date integer,hidden integer);
+   insert into moz_places values ('https://a.org/?utm_medium=email',1,0),('https://b.org/',1,1),('https://c.org/',null,0),('https://d.org/',1,0)`)
+    places.close()
+    assert.deepEqual(
+      [
+        ...matchHistory(
+          file,
+          new Map([
+            ['https://a.org/', [1, 2]],
+            ['https://b.org/', [3]],
+            ['https://c.org/', [4]],
+          ]),
+        ),
+      ],
+      [1, 2],
+    )
+  } finally {
+    rmSync(path, { recursive: true })
+  }
+})

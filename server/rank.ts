@@ -1,0 +1,391 @@
+import {
+  cosineSimilarity,
+  TextFieldIndex,
+  RankingAlgorithm,
+  DocumentIndex,
+  MultiMatchQuery,
+  VectorFieldIndex,
+  createSeededRandom,
+} from '@tryformation/querylight-ts'
+import { all, one, day, priority, type Story, type Source } from './db.ts'
+import { embedQuery, encoder } from './ai.ts'
+
+type Topic = { name: string; vector: string | null; encoder: string }
+type Item = Story & { v: number[]; publisher: Source; size: number }
+export const views = [
+  'home',
+  'all',
+  'quiet',
+  'saved',
+  'history',
+  'discover',
+  'media',
+  'queue',
+  'skipped',
+] as const
+export type Filter = {
+  view?: (typeof views)[number]
+  category?: string
+  oldest?: boolean
+  source?: number
+  topic?: string
+  query?: string
+  unread?: boolean
+  latest?: boolean
+  limit?: number
+  offset?: number
+}
+const vec = (s: { vector: string | null; encoder: string | null }) =>
+  s.vector && s.encoder === encoder ? (JSON.parse(s.vector) as number[]) : []
+const similarity = (a: number[], b: number[]) =>
+  a.length && a.length === b.length ? cosineSimilarity(a, b) : 0
+const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
+function library() {
+  const publishers = new Map(all<Source>('select * from sources').map((s) => [s.id, s]))
+  const rows = all<
+    Story & { size: number }
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,summary,tags,entities,quality,
+ vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from stories order by published desc,id desc`)
+  const items = rows.map((s) => ({ ...s, v: vec(s), publisher: publishers.get(s.source)! }))
+  const topics = all<Topic>('select * from topics order by name').map((t) => ({
+    name: t.name,
+    v: vec(t),
+  }))
+  const indexed = items.filter((s) => s.v.length)
+  const index = indexed.length
+    ? new VectorFieldIndex({
+        numHashTables: 6,
+        dimensions: indexed[0].v.length,
+        random: createSeededRandom(42),
+      })
+    : null
+  for (const s of indexed) index!.insert(String(s.id), [s.v])
+  return { items, topics, publishers, index }
+}
+let cache: ReturnType<typeof library> | undefined
+let revision = ''
+function current() {
+  const signature =
+    JSON.stringify(one('select total_changes() as n')) + JSON.stringify(one('pragma data_version'))
+  if (!cache || signature !== revision) {
+    cache = library()
+    revision = signature
+  }
+  return cache
+}
+function match(s: Item, t: { name: string; v: number[] }) {
+  return (
+    (s.title + ' ' + s.tags + ' ' + s.entities + ' ' + s.excerpt)
+      .toLowerCase()
+      .includes(t.name.toLowerCase()) || similarity(s.v, t.v) >= 0.38
+  )
+}
+export const categories = ['auto', 'news', 'social', 'article', 'video'] as const
+function category(s: Item) {
+  if (s.publisher.category !== 'auto') return s.publisher.category
+  if (s.publisher.kind === 'YouTube' || /^(www\.)?(youtube\.com|youtu\.be)$/.test(hostname(s.url)))
+    return 'video'
+  if (['Mastodon', 'Bluesky'].includes(s.publisher.kind)) return 'social'
+  if (s.size > 6200 || (s.size > 1600 && priority(s.publisher) !== 'digest')) return 'article'
+  return 'news'
+}
+function done(s: Item) {
+  return s.seen || s.visited || s.skipped
+}
+function expired(s: Item) {
+  if (priority(s.publisher) === 'always' || s.saved) return false
+  const days: Record<string, number> = { news: 4, social: 2, article: 90, video: 90 }
+  return Date.now() - s.published > day * days[category(s)]
+}
+function card(s: Item, reason = '', group: number[] = []) {
+  return {
+    id: s.id,
+    source: s.source,
+    name: s.publisher.name,
+    kind: s.publisher.kind,
+    site: s.publisher.site,
+    title: s.title,
+    url: s.url,
+    image: !!s.image,
+    preview: (s.summary || s.excerpt).slice(0, 480),
+    ai: !!s.summary,
+    media: s.media,
+    published: s.published,
+    saved: !!s.saved,
+    read: !!(s.seen || s.visited),
+    visited: !!s.visited,
+    skipped: !!s.skipped,
+    category: category(s),
+    vote: s.vote,
+    tags: JSON.parse(s.tags) as string[],
+    entities: JSON.parse(s.entities) as string[],
+    reason,
+    group,
+    minutes: Math.max(1, Math.ceil((s.size || s.excerpt.length) / 1250)),
+  }
+}
+export function info() {
+  const { items, topics, publishers } = current()
+  const active = items.filter((s) => s.publisher.active)
+  const unread = active.filter((s) => !done(s) && !expired(s))
+  return {
+    sources: [...publishers.values()]
+      .filter((p) => p.active)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        site: p.site,
+        url: p.url,
+        category: p.category,
+        mode: p.mode,
+        priority: priority(p),
+        kind: p.kind,
+        error: p.error,
+        checked: p.checked,
+        unread: unread.filter((s) => s.source === p.id).length,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    topics: topics.map((t) => ({ name: t.name, count: unread.filter((s) => match(s, t)).length })),
+    quiet: unread.filter((s) => priority(s.publisher) === 'always').length,
+    unread: unread.length,
+    saved: items.filter((i) => i.saved).length,
+    total: active.length,
+    embedded: active.filter((s) => s.v.length).length,
+    analyzed: active.filter((s) => s.summary).length,
+  }
+}
+async function search(query: string, items: Item[]) {
+  const { index } = current()
+  const scores = new Map<number, number>()
+  const field = () => new TextFieldIndex(undefined, undefined, RankingAlgorithm.BM25)
+  const text = new DocumentIndex({ headline: field(), content: field() })
+  for (const s of items)
+    text.index({
+      id: String(s.id),
+      fields: {
+        headline: [s.title],
+        content: [[s.publisher.name, s.tags, s.entities, s.summary, s.excerpt].join(' ')],
+      },
+    })
+  const hits = await text.search(
+    new MultiMatchQuery({
+      fields: ['headline', 'content'],
+      text: query,
+      fieldBoosts: { headline: 2 },
+      prefixMatch: true,
+    }),
+    0,
+    200,
+  )
+  hits.forEach(([id], i) => {
+    scores.set(+id, 1 / (i + 6))
+  })
+  if (index) {
+    const v = await embedQuery(query).catch(() => [])
+    if (v.length)
+      index
+        .rerank(
+          v,
+          items.filter((s) => s.v.length).map((s) => String(s.id)),
+          100,
+        )
+        .forEach(([id, score], i) => {
+          if (score > 0.32) scores.set(+id, (scores.get(+id) || 0) + 1 / (i + 8))
+        })
+  }
+  return scores
+}
+export function details(id: number) {
+  const s = current().items.find((i) => i.id === id)
+  if (!s) throw Error('Unknown story')
+  return card(s)
+}
+export function related(id: number) {
+  const { items, index } = current()
+  const item = items.find((i) => i.id === id)
+  if (!item?.v.length || !index) return []
+  const pool = items.filter((i) => i.publisher.active && i.url !== item.url)
+  const hits = index.rerank(
+    item.v,
+    pool.filter((i) => i.v.length).map((i) => String(i.id)),
+    30,
+  )
+  const order = hits
+    .filter(([, score]) => score > 0.28)
+    .map(([key, score]) => {
+      const s = pool.find((i) => i.id === +key)!
+      return { s, score: score + (s.source === item.source ? 0 : 0.13) }
+    })
+    .sort((a, b) => b.score - a.score)
+  return order
+    .slice(0, 6)
+    .map(({ s }) => card(s, s.source !== item.source ? 'Another source' : 'Related'))
+}
+export async function browse(f: Filter = {}) {
+  const { items, topics } = current()
+  const { view = 'home', limit = 30, offset = 0 } = f
+  const feedback = items
+    .filter((s) => s.vote)
+    .sort((a, b) => b.voted - a.voted)
+    .slice(0, 80)
+  const recent = items
+    .filter((s) => s.seen || s.visited)
+    .sort((a, b) => (b.seen || b.published) - (a.seen || a.published))
+    .slice(0, 20)
+  const topic = topics.find((t) => t.name === f.topic) ?? { name: f.topic || '', v: [] }
+  const pool = items.filter((s) => {
+    if (view === 'saved' ? !s.saved : !s.publisher.active) return false
+    if (f.category && category(s) !== f.category) return false
+    if (view === 'skipped' && !s.skipped) return false
+    if (view === 'queue' && (done(s) || expired(s))) return false
+    if (
+      !f.query &&
+      !f.source &&
+      ['home', 'discover', 'quiet', 'media'].includes(view) &&
+      (done(s) || expired(s))
+    )
+      return false
+    if ((f.source && s.source !== f.source) || (f.topic && !match(s, topic)) || (f.unread && done(s)))
+      return false
+    if (
+      (view === 'quiet' && priority(s.publisher) !== 'always') ||
+      (view === 'media' && !s.media) ||
+      (view === 'history' && !s.seen && !s.visited)
+    )
+      return false
+    if (['home', 'discover'].includes(view) && !f.query && !f.source && !f.topic && s.vote < 0)
+      return false
+    return true
+  })
+  const results = f.query && pool.length ? await search(f.query, pool) : null
+  const ranked = pool
+    .filter((s) => !results || results.has(s.id))
+    .map((s) => {
+      const mode = priority(s.publisher)
+      const interest = topics.find((t) => match(s, t))
+      const affinity = feedback.reduce(
+        (sum, b) =>
+          sum + b.vote * ((b.source === s.source ? 0.04 : 0) + Math.max(0, similarity(b.v, s.v) - 0.25)),
+        0,
+      )
+      const fresh = 1 / (1 + (Date.now() - s.published) / day)
+      const novelty =
+        view !== 'discover' ? 0 : 1 - Math.max(0, ...recent.map((b) => similarity(b.v, s.v)))
+      let score = fresh + s.quality * 0.68 + (s.seen ? -2 : 0)
+      let reason =
+        interest?.name ||
+        (mode === 'always' ? 'Never miss' : affinity > 0.15 ? 'Based on your feedback' : 'Recent')
+      if (view === 'discover') {
+        score += novelty * 1.7 - (interest ? 0.45 : 0)
+        reason = 'Outside your usual reads'
+      } else
+        score +=
+          (interest ? 0.55 : 0) +
+          Math.min(0.65, Math.max(-0.65, affinity)) +
+          (mode === 'always' ? 0.45 : mode === 'digest' ? -0.26 : 0)
+      if (view === 'history') score = s.seen || s.published
+      else if (view === 'skipped') score = s.skipped
+      else if (f.oldest || view === 'queue') score = f.latest ? s.published : -s.published
+      else if (f.latest || view === 'all' || view === 'media' || view === 'saved' || f.source)
+        score = s.published
+      if (results) score = results.get(s.id)!
+      return { s, score, reason, group: [] as number[] }
+    })
+    .sort((a, b) => b.score - a.score)
+  const mix =
+    !f.oldest && !f.latest && !f.source && !results && ['home', 'discover', 'quiet'].includes(view)
+  const ordered: typeof ranked = []
+  if (mix) {
+    const counts = new Map<number, number>()
+    // Group near-duplicates across publishers. Keep all protected posts individually accessible.
+    const leads: typeof ranked = []
+    for (const row of ranked) {
+      const lead =
+        view === 'quiet'
+          ? null
+          : leads
+              .slice(-120)
+              .find(
+                (h) =>
+                  h.s.url === row.s.url ||
+                  (h.s.source !== row.s.source && similarity(h.s.v, row.s.v) > 0.69),
+              )
+      if (lead) lead.group.push(row.s.id)
+      else leads.push(row)
+    }
+    while (leads.length && ordered.length < offset + limit + 1) {
+      let best = 0,
+        high = -Infinity
+      for (const [i, row] of leads.entries()) {
+        if (row.score < high) break
+        const n = counts.get(row.s.source) || 0
+        const adjusted = row.score - n * (priority(row.s.publisher) === 'digest' ? 1.1 : 0.55)
+        if (adjusted > high) {
+          high = adjusted
+          best = i
+        }
+      }
+      const [pick] = leads.splice(best, 1)
+      counts.set(pick.s.source, 1 + (counts.get(pick.s.source) || 0))
+      ordered.push(pick)
+    }
+  } else ordered.push(...ranked)
+  return {
+    stories: ordered.slice(offset, offset + limit).map((r) => card(r.s, r.reason, r.group)),
+    more: ordered.length > offset + limit,
+  }
+}
+export function suggestions() {
+  const { items, publishers } = current()
+  const known = new Set([...publishers.values()].flatMap((p) => [hostname(p.site), hostname(p.url)]))
+  for (const p of publishers.values()) {
+    const counts = new Map<string, number>()
+    for (const s of items)
+      if (s.source === p.id) counts.set(hostname(s.url), 1 + (counts.get(hostname(s.url)) || 0))
+    const total = [...counts.values()].reduce((a, b) => a + b, 0)
+    for (const [name, n] of counts) if (n > total / 2) known.add(name)
+  }
+  for (const s of items)
+    if (
+      !s.publisher.url.includes('hnrss.org') &&
+      hostname(s.url)
+        .split('.')
+        .some((part) => part.length >= 3 && hostname(s.publisher.url).split('.').includes(part))
+    )
+      known.add(hostname(s.url))
+  const domains = new Map<string, { url: string; name: string; via: string; count: number }>()
+  for (const s of items) {
+    if (!s.publisher.active || s.vote < 0) continue
+    const seen = new Set<string>()
+    for (const link of [s.url, ...JSON.parse(s.links)]) {
+      const name = hostname(link)
+      if (seen.has(name)) continue
+      seen.add(name)
+      if (
+        known.has(name) ||
+        /^(substack.com|substackcdn.com|google.com|news.ycombinator.com|t\.co|x\.com|twitter\.com|youtu\.be|youtube\.com|instagram\.com|facebook\.com|linkedin\.com|en\.wikipedia\.org|bsky\.app)$/.test(
+          name,
+        )
+      )
+        continue
+      const d = domains.get(name) || { name, url: new URL(link).origin, via: s.publisher.name, count: 0 }
+      d.count++
+      domains.set(name, d)
+    }
+  }
+  // Include outside publications independent of links, topics and votes.
+  const outside = [
+    ['Global Voices', 'https://globalvoices.org/feed/', 'Local reporting worldwide'],
+    ['Quanta Magazine', 'https://www.quantamagazine.org/feed/', 'Mathematics and science'],
+    ['Mongabay', 'https://news.mongabay.com/feed/', 'Conservation and ecology'],
+    ['Rest of World', 'https://restofworld.org/feed/latest/', 'Technology around the world'],
+    ['Smithsonian', 'https://www.smithsonianmag.com/rss/latest_articles/', 'History and culture'],
+    ['Low-tech Magazine', 'https://solar.lowtechmagazine.com/posts/index.xml', 'Alternative technology'],
+  ]
+    .filter(([, url]) => !known.has(hostname(url)))
+    .map(([name, url, via]) => ({ name, url, via, count: 0, independent: true }))
+  const offset = Math.floor(Date.now() / day) % Math.max(1, outside.length)
+  const picks = [...outside.slice(offset), ...outside.slice(0, offset)]
+  const linked = [...domains.values()].sort((a, b) => b.count - a.count).slice(0, 24)
+  return [...picks.slice(0, 3), ...linked.slice(0, 3), ...picks.slice(3), ...linked.slice(3)]
+}

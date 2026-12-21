@@ -1,0 +1,138 @@
+import express from 'express'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { z } from 'zod'
+import { execute, mcp, chat } from './tools.ts'
+import { work } from './ai.ts'
+import { prune, refresh, story, source, all, run, one } from './db.ts'
+import { historySettings, syncHistory } from './history.ts'
+import { download } from './net.ts'
+import { fileURLToPath } from 'node:url'
+
+const port = Number(process.env.PORT || 4317)
+const app = express()
+app.disable('x-powered-by')
+app.use((req, res, next) => {
+  const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
+  const origin = req.get('origin')
+  if (
+    !hosts.includes(req.get('host') || '') ||
+    (origin && !hosts.includes(origin.replace(/^http:\/\//, ''))) ||
+    req.get('sec-fetch-site') === 'cross-site'
+  ) {
+    res.sendStatus(403)
+    return
+  }
+  res.set({
+    'Content-Security-Policy':
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  })
+  if (req.method === 'POST' && !req.is('application/json')) {
+    res.sendStatus(415)
+    return
+  }
+  next()
+})
+app.use(express.json({ limit: '192kb' }))
+app.post('/mcp', async (req, res) => {
+  const server = mcp()
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  })
+  res.on('close', () => {
+    void server.close()
+  })
+  await server.connect(transport)
+  await transport.handleRequest(req, res, req.body)
+})
+app.all('/mcp', (_, res) => {
+  res.status(405).set('Allow', 'POST').end()
+})
+app.post('/api/tool/:name', async (req, res) => {
+  const output = await execute(
+    req.params.name,
+    req.params.name === 'library' ? { limit: 5000, ...req.body } : req.body,
+  )
+  res.json(output)
+  if (!process.env.READER_NO_WORKERS && ['topic', 'follow', 'refresh'].includes(req.params.name))
+    void work()
+})
+app.post('/api/chat', async (req, res) => {
+  res.json(await chat(req.body))
+})
+// History integration is intentionally unavailable to models and MCP clients.
+app.get('/api/firefox', (_, res) => {
+  res.json(historySettings())
+})
+app.post('/api/firefox', (req, res) => {
+  const { profile, clear } = z
+    .object({ profile: z.string().optional(), clear: z.boolean().optional() })
+    .parse(req.body)
+  res.json(syncHistory(profile, clear))
+})
+app.get('/api/candidates', (_, res) => {
+  res.json(
+    all(
+      'select id,url from stories where skipped=0 and seen=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
+    ),
+  )
+})
+app.post('/api/visited', (req, res) => {
+  const ids = z.array(z.number().int().positive()).max(1000).parse(req.body.ids)
+  for (const id of ids)
+    run('update stories set visited=1 where id=? and seen=0 and skipped=0 and ignore_visit=0', id)
+  res.json({ ok: true })
+})
+app.get(['/image/:id', '/icon/:id'], async (req, res) => {
+  const id = Number(req.params.id)
+  try {
+    const icon = req.path.startsWith('/icon')
+    const s = icon ? source(id) : undefined
+    const url = icon ? (s ? new URL('/favicon.ico', s.site).href : '') : story(id)?.image
+    if (!url) throw Error()
+    const page = await download(url)
+    const type = page.headers['content-type']?.split(';')[0] || ''
+    if (!/^image\/(png|avif|jpeg|gif|webp|x-icon|vnd.microsoft.icon|ico)$/.test(type)) throw Error()
+    res.set({ 'Cache-Control': 'private, max-age=86400', 'Content-Type': type }).send(page.data)
+  } catch {
+    res.sendStatus(404)
+  }
+})
+app.use(express.static(fileURLToPath(new URL('../dist', import.meta.url))))
+app.use(((err, _req, res, next) => {
+  if (res.headersSent) return next(err)
+  res
+    .status(400)
+    .json({
+      error:
+        err instanceof z.ZodError ? err.issues[0].message : String(err.message || err).slice(0, 320),
+    })
+}) as express.ErrorRequestHandler)
+
+let syncing = false
+async function tick() {
+  if (syncing) return
+  syncing = true
+  try {
+    await refresh()
+    const settings = one<{ profile: string; updated: number }>('select * from firefox')
+    if (settings?.profile && Date.now() - settings.updated > 900000) syncHistory()
+    await work()
+  } catch (e) {
+    console.error(String(e))
+  } finally {
+    syncing = false
+  }
+}
+app.listen(port, '127.0.0.1', () => {
+  console.log('Daybook http://127.0.0.1:' + port)
+  prune()
+  setInterval(() => prune(), 3600000).unref()
+  if (!process.env.READER_NO_WORKERS) {
+    void tick()
+    setInterval(tick, 30000).unref()
+  }
+})
