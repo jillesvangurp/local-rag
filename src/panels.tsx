@@ -1,3 +1,4 @@
+import { RichText, groups } from './controls.tsx'
 import { SourceRefresh } from './refresh.tsx'
 import React, { useEffect, useRef, useState } from 'react'
 import {
@@ -138,7 +139,7 @@ export function Follow({
       </label>
       <p>
         Paste a site, RSS or Atom feed, Mastodon or Bluesky profile, YouTube channel or playlist. For
-        sites without a feed, Daybook follows article links.
+        sites without a feed, News Junky follows article links.
       </p>
       <div className="pair">
         <label>
@@ -246,8 +247,10 @@ export function Sources({
 }) {
   const [query, filter] = useState(initial)
   const [level, setLevel] = useState(0)
+  const [group, setGroup] = useState('')
   const matches = lib.sources.filter(
     (s) =>
+      (!group || s.shelf === group) &&
       (!level || s.priority === level) &&
       (s.name + ' ' + s.kind + ' ' + s.url).toLowerCase().includes(query.trim().toLowerCase()),
   )
@@ -282,6 +285,17 @@ export function Sources({
           Add source
         </button>
       </div>
+      <div className="group-tabs">
+        {['', ...groups].map((g) => (
+          <button
+            key={g}
+            className={'token ' + (group === g ? 'chosen' : '')}
+            onClick={() => setGroup(g)}
+          >
+            {g || 'All sources'}
+          </button>
+        ))}
+      </div>
       <small>
         {matches.length} of {lib.sources.length} subscriptions
       </small>
@@ -296,6 +310,17 @@ export function Sources({
                   {s.kind} · {s.unread} unread
                 </small>
                 <small>{s.explanation}</small>
+                <select
+                  className="shelf-choice"
+                  aria-label={'Source group for ' + s.name}
+                  value={s.shelf}
+                  onChange={(e) => change('edit_source', { id: s.id, shelf: e.target.value })}
+                >
+                  {groups.map((g) => (
+                    <option key={g}>{g}</option>
+                  ))}
+                  <option value="">Automatic</option>
+                </select>
               </span>
             </div>
             <Priority key={s.id} source={s} change={change} />
@@ -353,7 +378,7 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
       {lib.ai.error && <p className="error">{lib.ai.error}</p>}
       <h3>Firefox history</h3>
       <p>
-        Hide links you’ve already visited. Daybook keeps only a match flag on each story. Your history
+        Hide links you’ve already visited. News Junky keeps only a match flag on each story. Your history
         stays on this device.
       </p>
       {h && h.profile === h.picker && <p>Selected Firefox folder · Checking every 15 minutes</p>}
@@ -394,7 +419,7 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
         !h.profiles.length && (
           <p>
             No accessible profile. Set <code>READER_FIREFOX_PROFILES</code> to the directory containing
-            your Firefox profiles and restart Daybook.
+            your Firefox profiles and restart News Junky.
           </p>
         )
       )}
@@ -445,18 +470,20 @@ type Message = {
   used?: string[]
 }
 export function Chat({
+  initial,
   item,
   close,
   open,
   reload,
 }: {
+  initial: string
   item?: Card
   close: () => void
   open: (id: number) => void
   reload: () => void
 }) {
   const [messages, set] = useState<Message[]>([])
-  const [text, input] = useState('')
+  const [text, input] = useState(initial)
   const [busy, wait] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -541,15 +568,7 @@ export function Chat({
           {messages.map((m, i) => (
             <div className={'msg ' + m.role} key={i}>
               {!!m.used?.length && <small>Used {m.used.join(', ')}</small>}
-              {m.content.split(/(\[\d+\])/).map((part, k) =>
-                /^\[\d+\]$/.test(part) ? (
-                  <button className="cite" key={k} onClick={() => open(Number(part.slice(1, -1)))}>
-                    {part}
-                  </button>
-                ) : (
-                  part
-                ),
-              )}
+              {m.role === 'assistant' ? <RichText text={m.content} open={open} /> : m.content}
               {m.proposal && (
                 <div className="proposal">
                   <strong>{m.proposal.name.replaceAll('_', ' ')}</strong>

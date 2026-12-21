@@ -218,3 +218,60 @@ test('source budgets filter recommendations while the minimum works across views
   assert.equal(info().quiet, 18)
   assert.equal(story(1), undefined)
 })
+
+test('source tags are inherited and story overrides survive retagging and negative filters', async () => {
+  ingest(1, [entry(1), entry(2)])
+  ingest(2, [entry(3)])
+  run('update stories set tags=\'["Europe","technology"]\'')
+  await execute('tag', { target: 'source', id: 1, name: 'Reader Picks', action: 'add' })
+  await execute('tag', { target: 'story', id: 1, name: '#europe', action: 'remove' })
+  await execute('tag', { target: 'story', id: 2, name: 'Solar', action: 'add' })
+  run('update stories set tags=\'["EUROPE","energy"]\'')
+  assert.deepEqual(
+    (
+      await browse({ view: 'all', tags: ['Reader Picks', 'energy'], excludeTags: ['Europe'] })
+    ).stories.map((s) => s.id),
+    [1],
+  )
+  assert.deepEqual(
+    (await browse({ view: 'all', tags: ['solar'] })).stories.map((s) => s.id),
+    [2],
+  )
+  await execute('edit_source', { id: 1, shelf: 'Blogs' })
+  assert.equal((await browse({ view: 'all', shelf: 'Blogs' })).stories.length, 2)
+  await execute('tag', { target: 'source', id: 1, name: 'reader picks', action: 'remove' })
+  assert.equal((await browse({ view: 'all', tags: ['reader picks'] })).stories.length, 0)
+  assert.equal(info().tags.find((t) => t.name === 'europe')?.count, 2)
+})
+
+test('Qwen research restricts links and names to evidence, coalesces requests and invalidates by content', async (t) => {
+  ingest(1, [entry(1)])
+  run("update stories set body='Jane Austen at Bath Abbey', links='[\"https://example.com/abbey\"]'")
+  let calls = 0
+  const mocked = [
+    { people: ['Jane Austen', 'Invented'], entities: ['Bath Abbey'], tags: ['Books'] },
+    {
+      links: [0, 43],
+      recommendations: [{ id: 555, reason: 'Invalid' }],
+      questions: ['Why?'],
+      searches: ['history'],
+    },
+    { markdown: '**Austen**' },
+    { markdown: '**New text**' },
+  ]
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ message: { content: JSON.stringify(mocked[calls++]) } }),
+  )
+  const get = (part: string) => execute('insight', { id: 1, part })
+  const [a, b] = await Promise.all([get('people'), get('people')])
+  assert.deepEqual(a, b)
+  assert.equal(calls, 1)
+  assert.deepEqual((a as { people: string[] }).people, ['Jane Austen'])
+  assert.deepEqual(((await get('explore')) as { links: string[] }).links, ['https://example.com/abbey'])
+  assert.deepEqual(await get('tldr'), { markdown: '**Austen**' })
+  await get('tldr')
+  assert.equal(calls, 3)
+  run("update stories set body='Revised report'")
+  assert.deepEqual(await get('tldr'), { markdown: '**New text**' })
+  assert.equal(calls, 4)
+})

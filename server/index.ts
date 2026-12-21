@@ -134,7 +134,7 @@ async function tick() {
   }
 }
 app.listen(port, '127.0.0.1', () => {
-  console.log('Daybook http://127.0.0.1:' + port)
+  console.log('News Junky http://127.0.0.1:' + port)
   prune()
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {

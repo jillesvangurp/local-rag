@@ -34,7 +34,11 @@ test(
       await c.connect(transport)
       try {
         const list = await c.listTools()
-        assert.equal(list.tools.length, 10)
+        assert.ok(
+          ['tag', 'insight', 'browse', 'refresh'].every((name) =>
+            list.tools.some((tool) => tool.name === name),
+          ),
+        )
         assert.ok(!list.tools.find((tool) => tool.name === 'firefox'))
         const response = await c.callTool({
           name: 'topic',

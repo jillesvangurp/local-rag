@@ -40,6 +40,9 @@ import {
 import '@fontsource-variable/inter'
 import '@fontsource-variable/source-serif-4'
 import './style.css'
+import './design.css'
+import { groups, Theme, TagFilter, TagEditor, changeTag } from './controls.tsx'
+import { Research, Tldr } from './research.tsx'
 import {
   type Filter,
   type Card,
@@ -105,9 +108,11 @@ function App() {
   const [more, loadingMore] = useState(false)
   const [msg, toast] = useState('')
   const [error, warn] = useState('')
+  const [question, prefill] = useState('')
   const [chat, talk] = useState(false)
   const [dialog, modal] = useState('')
   const [url, setUrl] = useState('')
+  const [expanded, expand] = useState<string[]>([])
   const [sourceQuery, findSource] = useState('')
   const [side, toggle] = useState(false)
   const [current, focusStory] = useState<Card>()
@@ -122,7 +127,11 @@ function App() {
   const home = filter.view === 'home' && !filter.topic && !filter.source && !filter.query
   const title = filter.query
     ? 'Search results'
-    : filter.topic || selected?.name || nav.find(([v]) => v === filter.view)?.[1] || 'Stories'
+    : filter.topic ||
+      selected?.name ||
+      filter.shelf ||
+      nav.find(([v]) => v === filter.view)?.[1] ||
+      'Stories'
   const index = page.stories.findIndex((s) => s.id === current?.id)
   const update = () => reload((r) => r + 1)
   function reset() {
@@ -139,6 +148,12 @@ function App() {
     search(f.query || '')
     toggle(false)
     window.scrollTo(0, 0)
+  }
+  function filterBy(tag: string, exclude = false) {
+    const base = current
+      ? { view: 'all' as const, tags: filter.tags, excludeTags: filter.excludeTags, minPriority: 1 }
+      : filter
+    go(changeTag(base, tag, exclude ? 'exclude' : 'include'))
   }
   function popup(name: string, value = '') {
     warn('')
@@ -386,7 +401,13 @@ function App() {
           <ThumbsDown />
         </button>
         {detail && (
-          <button className="outline" onClick={() => talk(true)}>
+          <button
+            className="outline"
+            onClick={() => {
+              prefill('')
+              talk(true)
+            }}
+          >
             <Sparkles />
             Ask Qwen
           </button>
@@ -417,6 +438,23 @@ function App() {
                   : s.preview}
               </p>
             )}
+            {!!s.tags.length && (
+              <div className="tagline story-tags">
+                {s.tags.slice(0, compact ? 2 : 4).map((t) => (
+                  <button
+                    key={t}
+                    className="token"
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      filterBy(t)
+                    }}
+                  >
+                    #{t}
+                  </button>
+                ))}
+              </div>
+            )}
             {!compact && (
               <div className="metadata">
                 {s.reason === 'Never miss' ? (
@@ -445,16 +483,21 @@ function App() {
   function leftNav() {
     return (
       <aside className={'sidebar ' + (side ? 'visible' : '')}>
-        <button className="brand" onClick={() => go({ view: 'home' })}>
-          <img alt="" src="/mark.svg" />
-          Daybook
-        </button>
+        <div className="brand-row">
+          <button className="brand" onClick={() => go({ view: 'home' })}>
+            <img alt="" src="/mark.svg" />
+            News Junky
+          </button>
+          <Theme />
+        </div>
         <nav>
           {nav.map(([key, label, Icon]) => (
             <button
               key={key}
               className={
-                filter.view === key && !filter.source && !filter.topic && !filter.query ? 'active' : ''
+                filter.view === key && !filter.shelf && !filter.source && !filter.topic && !filter.query
+                  ? 'active'
+                  : ''
               }
               onClick={() => go({ view: key })}
             >
@@ -507,19 +550,58 @@ function App() {
               </button>
             )}
           </div>
-          {lib?.sources
-            .filter((s) => (s.name + ' ' + s.kind).toLowerCase().includes(sourceQuery.toLowerCase()))
-            .map((s) => (
-              <button
-                key={s.id}
-                className={selected?.id === s.id ? 'active' : ''}
-                onClick={() => go({ source: s.id, view: 'queue' })}
-              >
-                <Logo id={s.id} name={s.name} kind={s.kind} />
-                <span>{s.name}</span>
-                <small>{s.error ? '!' : s.unread || ''}</small>
-              </button>
-            ))}
+          {groups.map((group, i) => {
+            const members =
+              lib?.sources.filter(
+                (s) =>
+                  s.shelf === group &&
+                  (s.name + ' ' + s.kind + ' ' + s.url)
+                    .toLowerCase()
+                    .includes(sourceQuery.toLowerCase()),
+              ) || []
+            const expandedGroup = expanded.includes(group) || !!sourceQuery
+            const Icon = [Newspaper, BookOpen, Clapperboard, MessagesSquare, Globe2][i]
+            if (!members.length) return null
+            return (
+              <div key={group} className="shelf">
+                <div
+                  className={filter.shelf === group || selected?.shelf === group ? 'selected-group' : ''}
+                >
+                  <button
+                    className="group-link"
+                    title={'Browse ' + group}
+                    onClick={() => go({ shelf: group, view: 'queue' })}
+                  >
+                    <Icon />
+                    {group}
+                    <small>{members.length}</small>
+                  </button>
+                  <button
+                    aria-expanded={expandedGroup}
+                    aria-label={'Toggle ' + group + ' sources'}
+                    onClick={() =>
+                      expand(expandedGroup ? expanded.filter((g) => g !== group) : [...expanded, group])
+                    }
+                  >
+                    <ChevronDown />
+                  </button>
+                </div>
+                {expandedGroup &&
+                  members.map((s) => (
+                    <button
+                      key={s.id}
+                      className={selected?.id === s.id ? 'active' : ''}
+                      onClick={() => go({ source: s.id, view: 'queue' })}
+                      title={s.name}
+                    >
+                      <Logo id={s.id} name={s.name} kind={s.kind} />
+                      <span>{s.name}</span>
+                      <small>{s.error ? '!' : s.unread || ''}</small>
+                    </button>
+                  ))}
+              </div>
+            )
+          })}
           <button onClick={() => popup('follow')}>
             <Plus />
             Add source
@@ -536,122 +618,106 @@ function App() {
   function content() {
     if (current)
       return (
-        <div className="reader">
-          <div className="toolbar">
-            <button onClick={back}>
-              <ArrowLeft />
-              Back to {title}
-            </button>
-            <div className="inline">
-              <button
-                className="icon"
-                aria-label="Previous story"
-                disabled={index <= 0}
-                onClick={() => open(page.stories[index - 1].id)}
-              >
-                <ChevronLeft />
+        <div className="reading-grid">
+          <div className="reader">
+            <div className="toolbar">
+              <button onClick={back}>
+                <ArrowLeft />
+                Back to {title}
               </button>
-              <button
-                className="icon"
-                aria-label="Next story"
-                disabled={index < 0 || index >= page.stories.length - 1}
-                onClick={() => open(page.stories[index + 1].id)}
-              >
-                <ChevronRight />
-              </button>
+              <div className="inline">
+                <button
+                  className="icon"
+                  aria-label="Previous story"
+                  disabled={index <= 0}
+                  onClick={() => open(page.stories[index - 1].id)}
+                >
+                  <ChevronLeft />
+                </button>
+                <button
+                  className="icon"
+                  aria-label="Next story"
+                  disabled={index < 0 || index >= page.stories.length - 1}
+                  onClick={() => open(page.stories[index + 1].id)}
+                >
+                  <ChevronRight />
+                </button>
+              </div>
             </div>
+            <div className="toolbar">
+              <Byline
+                s={{
+                  ...current,
+                  priority:
+                    lib?.sources.find((s) => s.id === current.source)?.priority ?? current.priority,
+                }}
+              />
+            </div>
+            <h1>{current.title}</h1>
+            <div className="toolbar">
+              {actions(current, true)}
+              <a target="_blank" rel="noreferrer" href={current.url}>
+                Original
+                <ArrowUpRight />
+              </a>
+            </div>
+
+            {current.media && (
+              <a href={current.media} target="_blank" rel="noreferrer">
+                <PlayCircle />
+                Open media
+              </a>
+            )}
+            <button
+              className="jump"
+              onClick={() => document.getElementById('research')?.scrollIntoView()}
+            >
+              Tags &amp; Qwen research ↓
+            </button>
+            <Tldr id={current.id} key={'tldr-' + current.id} />
+            <Photo s={current} key={current.id} />
+            {!!current.group.length && (
+              <div className="inline wrap">
+                Also covered by{' '}
+                {current.group.map((id, i) => (
+                  <button className="outline" key={id} onClick={() => open(id)}>
+                    Report {i + 2}
+                    <ArrowUpRight />
+                  </button>
+                ))}
+              </div>
+            )}
+            {article ? (
+              <>
+                {!article.extracted && (
+                  <p className="note">Feed excerpt · Open the original for the full story.</p>
+                )}
+                <div className="body">{article.text}</div>
+              </>
+            ) : (
+              <LoaderCircle className="spin" />
+            )}
           </div>
-          <div className="toolbar">
-            <Byline
-              s={{
-                ...current,
-                priority:
-                  lib?.sources.find((s) => s.id === current.source)?.priority ?? current.priority,
+          {lib && (
+            <Research
+              key={current.id}
+              item={current}
+              article={article}
+              lib={lib}
+              open={open}
+              go={go}
+              filterBy={filterBy}
+              change={change}
+              askQuestion={(q) => {
+                prefill(q)
+                talk(true)
+              }}
+              follow={(url) => popup('follow', url)}
+              edit={(tags) => {
+                focusStory((old) => (old?.id === current.id ? { ...old, tags } : old))
+                update()
               }}
             />
-            {lib?.sources
-              .filter((s) => s.id === current.source)
-              .map((s) => (
-                <Priority key={s.id} source={s} change={change} />
-              ))}
-          </div>
-          <h1>{current.title}</h1>
-          <div className="toolbar">
-            {actions(current, true)}
-            <a target="_blank" rel="noreferrer" href={current.url}>
-              Original
-              <ArrowUpRight />
-            </a>
-          </div>
-          <Photo s={current} key={current.id} />
-          {current.media && (
-            <a href={current.media} target="_blank" rel="noreferrer">
-              <PlayCircle />
-              Open media
-            </a>
-          )}
-          {current.ai ? (
-            <div className="extract">
-              <b>
-                <Sparkles />
-                Qwen’s selection
-              </b>
-              {current.preview}
-            </div>
-          ) : (
-            <button
-              className="outline"
-              onClick={async () => {
-                try {
-                  const c = await tool<Card>('summarize', { id: current.id })
-                  focusStory((old) => (old?.id === c.id ? { ...old, ...c } : old))
-                } catch (e) {
-                  warn(String(e))
-                }
-              }}
-            >
-              <Sparkles />
-              Summarize locally
-            </button>
-          )}
-          <div className="chips">
-            {[...new Set([...current.tags, ...current.entities])].map((t) => (
-              <button key={t} onClick={() => go({ query: t, view: 'all' })}>
-                {t}
-              </button>
-            ))}
-          </div>
-          {!!current.group.length && (
-            <div className="inline wrap">
-              Also covered by{' '}
-              {current.group.map((id, i) => (
-                <button className="outline" key={id} onClick={() => open(id)}>
-                  Report {i + 2}
-                  <ArrowUpRight />
-                </button>
-              ))}
-            </div>
-          )}
-          {article ? (
-            <>
-              {!article.extracted && (
-                <p className="note">Feed excerpt · Open the original for the full story.</p>
-              )}
-              <div className="body">{article.text}</div>
-              {article.related.length > 0 && (
-                <>
-                  <h2>Related coverage</h2>
-                  {article.related.map((s) => (
-                    <button key={s.id} className="related" onClick={() => open(s.id)}>
-                      <Byline s={s} />
-                      {s.title}
-                    </button>
-                  ))}
-                </>
-              )}
-            </>
-          ) : (
-            <LoaderCircle className="spin" />
           )}
         </div>
       )
@@ -736,6 +802,16 @@ function App() {
             <button onClick={() => popup('sources', selected.name)}>Manage</button>
             <Priority source={selected} key={selected.id} change={change} />
           </div>
+        )}
+        {selected && (
+          <TagEditor
+            key={'source' + selected.id}
+            target="source"
+            id={selected.id}
+            tags={selected.tags}
+            onChange={update}
+            filterBy={filterBy}
+          />
         )}
         {newCount > 0 && (
           <button className="outline load" onClick={update}>
@@ -835,6 +911,7 @@ function App() {
             </div>
           </div>
         </div>
+        {lib && <TagFilter filter={filter} tags={lib.tags} go={go} />}
         {loading ? (
           <div className="empty">
             <LoaderCircle className="spin" />
@@ -847,7 +924,10 @@ function App() {
                 ? 'Start your reading list'
                 : filter.view === 'quiet' && !lib?.sources.some((s) => s.priority === 5)
                   ? 'Choose your must-reads'
-                  : filter.query || (filter.minPriority || 1) > 1
+                  : filter.tags?.length ||
+                      filter.excludeTags?.length ||
+                      filter.query ||
+                      (filter.minPriority || 1) > 1
                     ? 'No results'
                     : 'You’re caught up'}
             </h2>
@@ -927,7 +1007,14 @@ function App() {
               <Plus />
               <span>Add source</span>
             </button>
-            <button className="primary" aria-label="Ask Qwen" onClick={() => talk(true)}>
+            <button
+              className="primary"
+              aria-label="Ask Qwen"
+              onClick={() => {
+                prefill('')
+                talk(true)
+              }}
+            >
               <Sparkles />
               <span>Ask Qwen</span>
             </button>
@@ -938,7 +1025,9 @@ function App() {
           {content()}
         </div>
       </main>
-      {chat && <Chat item={current} close={() => talk(false)} open={open} reload={update} />}
+      {chat && (
+        <Chat initial={question} item={current} close={() => talk(false)} open={open} reload={update} />
+      )}
       {dialog && (
         <Dialog
           title={
@@ -987,7 +1076,8 @@ function App() {
                 />
               </label>
               <p>
-                Daybook uses keywords and local embeddings to find relevant stories across your sources.
+                News Junky uses keywords and local embeddings to find relevant stories across your
+                sources.
               </p>
               <button className="primary">
                 <Plus />

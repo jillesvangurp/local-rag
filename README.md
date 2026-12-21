@@ -1,6 +1,6 @@
-# Daybook
+# News Junky
 
-Daybook is a single-user news reader. It combines a chronological inbox, a ranked edition, and a local Qwen chat. The browser and MCP clients share one SQLite library.
+News Junky is a single-user news reader. It combines a chronological inbox, a ranked edition, and a local Qwen chat. The browser and MCP clients share one SQLite library.
 
 ## Start
 
@@ -13,26 +13,36 @@ npm run build
 npm run local
 ```
 
-Open [Daybook](http://127.0.0.1:4317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `all-minilm`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
+Open [News Junky](http://127.0.0.1:4317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `all-minilm`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
 
 ## Start reading
 
-1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. Daybook tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. Video and audio open at the publisher.
+1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. News Junky tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. Video and audio open at the publisher.
 2. **All priorities** sets a minimum for the current browser. Choose 4 and up to narrow your list or 5 only for the sources you never want to miss. Change a source’s slider from a story, the source page, or Manage sources. Reset restores the estimate.
 3. **Reading queue** shows unread items oldest first. Click a source to work through it in order. Catch up skips its existing backlog, excluding saved stories. Use Start with future posts only when adding a channel you already follow.
 4. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Use All stories for the unfiltered archive. **Discover** gives more weight to stories unlike recent reads and rotates independent publications alongside sites linked by your sources. This encourages variety but cannot establish whether a story is accurate or politically balanced.
 5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
 6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back.
 
+### Reading and research
+
+- Choose **Match system**, **Light**, or **Dark** from the appearance icon beside News Junky. The browser remembers this setting.
+- Click News, Blogs, YouTube, Mastodon or Bluesky to read that group in publication order. The arrow expands the individual subscriptions. Manage sources lets you correct an automatic grouping independently of a story’s content type.
+- **Filters** opens tag search, include and exclude controls, and a minimum priority slider. All included tags must match. Any excluded tag hides a story. Source tags apply to new and existing articles. An article’s own additions and removals take precedence over inherited tags and future model updates.
+- Open a story to start research. The sidebar shows related library stories, people, Wikipedia lookups, follow-up questions and links from the article as results arrive. On narrow screens use **Tags & Qwen research** to jump below the story. **Follow** tracks mentions of a name in this library. **Add source** opens a subscription preview. External profile links and Wikipedia lookups only open when clicked.
+- **Qwen TL;DR** generates a Markdown summary on demand. Research and summaries are cached by article, model and input. Qwen uses the available text or feed excerpt and may misinterpret it. A video description is not a transcript. Chat renders Markdown and makes numeric story citations clickable.
+
+The private repository, database filename, local extension helper and MCP client key retain their original names so existing installations keep working.
+
 ### Refresh sources
 
-**Refresh all** queues every active subscription, including sources scheduled for later. The progress panel shows how many subscriptions have been processed, new stories, failed sources and deferred checks. Close it to keep reading and click the counter in the header to reopen it. The job continues across page reloads. Other tabs and full refresh requests from MCP join the same job. After fetching, Daybook checks Firefox visits if enabled and indexes pending stories when the embedding model is available. Qwen summaries continue in the background.
+**Refresh all** queues every active subscription, including sources scheduled for later. The progress panel shows how many subscriptions have been processed, new stories, failed sources and deferred checks. Close it to keep reading and click the counter in the header to reopen it. The job continues across page reloads. Other tabs and full refresh requests from MCP join the same job. After fetching, News Junky checks Firefox visits if enabled and indexes pending stories when the embedding model is available. Qwen summaries continue in the background.
 
 **Fetch now** checks just one subscription from its page or Manage sources. Both show the last successful check in local time, including checks where the publisher reported no changes. A failure shows a separate attempt time and error. Hover over the timestamp to see when the next check is due.
 
-Daybook downloads from up to 24 different hostnames concurrently, with one request at a time per hostname. Feeds, redirects, article extraction, images and icons share this limit. Requests start at least 350 ms apart per host, extended to 1.5 seconds for Mastodon feed checks. A manual refresh reuses successful Mastodon checks for five minutes and respects the retry time after failures.
+News Junky downloads from up to 24 different hostnames concurrently, with one request at a time per hostname. Feeds, redirects, article extraction, images and icons share this limit. Requests start at least 350 ms apart per host, extended to 1.5 seconds for Mastodon feed checks. A manual refresh reuses successful Mastodon checks for five minutes and respects the retry time after failures.
 
-HTTP 429, HTTP 503 or an exhausted rate limit pauses queued checks for that host. Daybook respects `Retry-After` and `X-RateLimit-Reset` and defaults to 15 minutes without a usable time. The pause applies to both manual and scheduled refreshes and is saved for active feeds across restarts. Deferred checks preserve the previous success time.
+HTTP 429, HTTP 503 or an exhausted rate limit pauses queued checks for that host. News Junky respects `Retry-After` and `X-RateLimit-Reset` and defaults to 15 minutes without a usable time. The pause applies to both manual and scheduled refreshes and is saved for active feeds across restarts. Deferred checks preserve the previous success time.
 
 ### Source priority
 
@@ -61,11 +71,11 @@ The importer also takes a text file with one URL per line. It skips known URLs. 
 
 ### Firefox
 
-Daybook can check Firefox history without an extension. Turn this on under **Settings → Firefox history**. Choose a detected profile or set `READER_FIREFOX_PROFILES` to the directory containing profile folders before starting the server.
+News Junky can check Firefox history without an extension. Turn this on under **Settings → Firefox history**. Choose a detected profile or set `READER_FIREFOX_PROFILES` to the directory containing profile folders before starting the server.
 
-On macOS, use the folder picker when Firefox is running or macOS restricts access. Build the sandboxed helper once with `npm run firefox:build` (requires Swift and the macOS SDK). Reopen Settings and click **Choose Firefox folder**. Select the active profile’s **Root Directory**, listed in Firefox at `about:profiles`. The folder must contain `places.sqlite`. Daybook stores a read-only macOS permission bookmark locally. If permission expires or the helper is rebuilt, select the folder again.
+On macOS, use the folder picker when Firefox is running or macOS restricts access. Build the sandboxed helper once with `npm run firefox:build` (requires Swift and the macOS SDK). Reopen Settings and click **Choose Firefox folder**. Select the active profile’s **Root Directory**, listed in Firefox at `about:profiles`. The folder must contain `places.sqlite`. News Junky stores a read-only macOS permission bookmark locally. If permission expires or the helper is rebuilt, select the folder again.
 
-The server checks on startup and every 15 minutes while running. **Check now** runs an immediate check. The Mac helper opens the database read-only. When Firefox holds an exclusive lock, the helper temporarily copies the database and its write-ahead log into its private temporary directory, checks for changes during the copy, then deletes the snapshot after use. Only matching story IDs and the permission bookmark return to Daybook. The reader stores a visit flag on each match. Unrelated history stays out of the reader database, logs, chat and MCP.
+The server checks on startup and every 15 minutes while running. **Check now** runs an immediate check. The Mac helper opens the database read-only. When Firefox holds an exclusive lock, the helper temporarily copies the database and its write-ahead log into its private temporary directory, checks for changes during the copy, then deletes the snapshot after use. Only matching story IDs and the permission bookmark return to News Junky. The reader stores a visit flag on each match. Unrelated history stays out of the reader database, logs, chat and MCP.
 
 A visit can be a quick look. It does not prove a video was watched or an article finished. Mark a story unread to exempt it from future checks. **Turn off** forgets the folder permission and preserves existing matches. **Turn off & clear matches** also removes the Firefox flags.
 
@@ -73,19 +83,21 @@ For a one-off check without profile access, open `about:debugging#/runtime/this-
 
 ## Connect an assistant
 
-Keep Daybook running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:4317/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
+Keep News Junky running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:4317/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
 
 ```sh
 npm run --silent mcp:config
 ```
 
-The stdio bridge uses the same running server and never opens a second library. Regenerate the paths after moving the checkout or changing the Node installation. Use a supported private connection such as [OpenAI Secure MCP Tunnel](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) for ChatGPT where available. Daybook has no public listener, authentication layer or built-in tunnel.
+The stdio bridge uses the same running server and never opens a second library. Regenerate the paths after moving the checkout or changing the Node installation. Use a supported private connection such as [OpenAI Secure MCP Tunnel](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) for ChatGPT where available. News Junky has no public listener, authentication layer or built-in tunnel.
 
 Try “Show me unread long reads from occasional publishers”, “What other sources cover this story?” or “Follow the blog at this URL and skip its backlog.”
 
 | Tools | Purpose |
 | --- | --- |
-| `library`, `browse` | List sources and topics, filter by class or reading state, and search. Use offset and limit to page. |
+| `library`, `browse` | List sources and topics, filter by class, reading state, `shelf`, `tags` or `excludeTags`, and search. Use offset and limit to page. |
+| `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for Qwen research. |
+| `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add` or `remove`. |
 | `article`, `summarize`, `discover_sources` | Read text and related stories, select excerpts, and suggest publications. |
 | `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. |
 

@@ -50,6 +50,25 @@ try {
     })
     page.setDefaultTimeout(5000)
     await page.route('**/icon/*', (route) => route.abort())
+    await page.route('**/api/tool/insight', (route) => {
+      const part = route.request().postDataJSON().part
+      const json =
+        part === 'people'
+          ? { people: ['Jane Austen'], entities: ['Bath'], tags: ['literature'] }
+          : part === 'explore'
+            ? {
+                links: ['https://example.net/author'],
+                searches: ['novels'],
+                questions: ['What was the context?'],
+              }
+            : { markdown: '**Brief**\n\n- Item one\n- Item two' }
+      return route.fulfill({ json })
+    })
+    await page.route('**/api/chat', (route) =>
+      route.fulfill({
+        json: { text: '### Books\n**Novel** [2]\n\n![pixel](https://example.org/pixel)' },
+      }),
+    )
     let started = 0,
       finished = false
     await page.route('**/api/refresh', (route) => {
@@ -93,6 +112,19 @@ try {
     await page.getByRole('button', { name: 'Turn off & clear matches' }).click()
     await page.getByText('0 stories matched', { exact: false }).waitFor()
     await page.keyboard.press('Escape')
+    await page.getByLabel('Appearance').selectOption('dark')
+    await page.locator('html[data-theme=dark]').waitFor()
+    await page.locator('.shelf [aria-expanded]').first().click()
+    await page.locator('.shelf').getByTitle('Sample').click()
+    await page.getByLabel('Add source tag').fill('Science')
+    await page.getByLabel('Add source tag').press('Enter')
+    await page.getByRole('button', { name: 'Remove tag science' }).waitFor()
+    await page.locator('.filter-toggle').click()
+    await page.locator('.filter-body').getByRole('button', { name: 'Exclude science' }).click()
+    await page.getByText('No results').waitFor()
+    await page.getByText('Clear filters').click()
+    await rows.first().waitFor()
+    await page.getByText('For you', { exact: true }).first().click()
     await page.getByLabel('Minimum priority').selectOption('5')
     await page.getByText('Show all priorities').waitFor()
     await page.getByTitle('Manage sources').click()
@@ -120,6 +152,21 @@ try {
     await page.getByTitle('Remove bookmark').waitFor()
     await rows.first().locator('h2').click()
     await page.getByText('A detailed article in this issue').waitFor()
+    await page.getByRole('button', { name: 'Qwen TL;DR' }).click()
+    await page.locator('.tldr strong').waitFor()
+    assert.equal(await page.locator('.tldr li').count(), 2)
+    await page.getByTitle('Follow mentions of Jane Austen').click()
+    await page.getByTitle('Stop following Jane Austen').waitFor()
+    await page.getByLabel('Add story tag').fill('book')
+    await page.getByLabel('Add story tag').press('Enter')
+    await page.getByRole('button', { name: 'Remove tag book' }).click()
+    await page.getByRole('button', { name: 'Remove tag book' }).waitFor({ state: 'hidden' })
+    await page.getByText('What was the context?').click()
+    assert.equal(await page.getByLabel('Message').inputValue(), 'What was the context?')
+    await page.getByLabel('Message').press('Enter')
+    await page.locator('.markdown .cite').waitFor()
+    assert.equal(await page.locator('.markdown img').count(), 0)
+    await page.keyboard.press('Escape')
     await page.getByText('Back to Reading queue').click()
     await page.locator('nav>button').filter({ hasText: 'Saved' }).click()
     await rows.first().waitFor()

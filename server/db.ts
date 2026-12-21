@@ -25,6 +25,8 @@ db.exec(`
  summary TEXT DEFAULT '', tags TEXT DEFAULT '[]', entities TEXT DEFAULT '[]', quality REAL DEFAULT 0.5,
  analysis TEXT DEFAULT '', vector TEXT, encoder TEXT, seen INTEGER DEFAULT 0, saved INTEGER DEFAULT 0,
  vote INTEGER DEFAULT 0, voted INTEGER DEFAULT 0, UNIQUE(source,url));
+ CREATE TABLE IF NOT EXISTS insights(story INTEGER REFERENCES stories(id) ON DELETE CASCADE,
+  part TEXT, version TEXT, result TEXT, PRIMARY KEY(story,part));
  CREATE INDEX IF NOT EXISTS recent ON stories(published);
  CREATE TABLE IF NOT EXISTS topics(name TEXT PRIMARY KEY COLLATE NOCASE, vector TEXT, encoder TEXT);
  CREATE TABLE IF NOT EXISTS history(source INTEGER, url TEXT, expires INTEGER, PRIMARY KEY(source,url));
@@ -34,6 +36,8 @@ INSERT INTO firefox(profile,updated,error) SELECT '',0,'' WHERE NOT EXISTS (SELE
 for (const [table, fields] of Object.entries({
   firefox: ['bookmark TEXT'],
   sources: [
+    "shelf TEXT DEFAULT ''",
+    "labels TEXT DEFAULT '[]'",
     'succeeded INTEGER DEFAULT 0',
     'retry_after INTEGER DEFAULT 0',
     "category TEXT DEFAULT 'auto'",
@@ -42,7 +46,12 @@ for (const [table, fields] of Object.entries({
     'hint INTEGER CHECK(hint between 1 and 4)',
     "basis TEXT DEFAULT ''",
   ],
-  stories: ['visited INTEGER DEFAULT 0', 'ignore_visit INTEGER DEFAULT 0', 'skipped INTEGER DEFAULT 0'],
+  stories: [
+    "overrides TEXT DEFAULT '{}'",
+    'visited INTEGER DEFAULT 0',
+    'ignore_visit INTEGER DEFAULT 0',
+    'skipped INTEGER DEFAULT 0',
+  ],
 })) {
   const cols = db.prepare('pragma table_info(' + table + ')').all()
   for (const f of fields)
@@ -55,6 +64,8 @@ export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
 export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
 export type Source = {
+  shelf: string
+  labels: string
   manual_priority: number | null
   hint: number | null
   basis: string
@@ -79,6 +90,7 @@ export type Source = {
   active: number
 }
 export type Story = Entry & {
+  overrides: string
   visited: number
   ignore_visit: number
   skipped: number

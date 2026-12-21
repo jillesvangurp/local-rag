@@ -1,3 +1,4 @@
+import { shelf, tagsOf, normalize } from './tags.ts'
 import {
   cosineSimilarity,
   TextFieldIndex,
@@ -26,6 +27,9 @@ export const views = [
 ] as const
 export type Filter = {
   view?: (typeof views)[number]
+  tags?: string[]
+  excludeTags?: string[]
+  shelf?: string
   minPriority?: number
   category?: string
   oldest?: boolean
@@ -45,13 +49,20 @@ const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const rows = all<
     Story & { size: number }
-  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,summary,tags,entities,quality,
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from stories order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
-    all<Source>('select * from sources').map((s) => [s.id, { ...s, ...classify(s, stats.get(s.id)) }]),
+    all<Source>('select * from sources').map((s) => [
+      s.id,
+      { ...s, shelf: shelf(s), ...classify(s, stats.get(s.id)) },
+    ]),
   )
-  const items = rows.map((s) => ({ ...s, v: vec(s), publisher: publishers.get(s.source)! }))
+  const items = rows.map((s) => {
+    const publisher = publishers.get(s.source)!
+    const tags = tagsOf(s.tags, publisher.labels, s.overrides)
+    return { ...s, tags: JSON.stringify(tags), v: vec(s), publisher }
+  })
   const topics = all<Topic>('select * from topics order by name').map((t) => ({
     name: t.name,
     v: vec(t),
@@ -142,6 +153,14 @@ export function info() {
   const active = items.filter((s) => s.publisher.active)
   const unread = active.filter((s) => !done(s) && !expired(s))
   return {
+    tags: [
+      ...active.reduce((m, s) => {
+        for (const tag of JSON.parse(s.tags)) m.set(tag, (m.get(tag) || 0) + 1)
+        return m
+      }, new Map<string, number>()),
+    ]
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ name, count })),
     sources: [...publishers.values()]
       .filter((p) => p.active)
       .map((p) => ({
@@ -149,6 +168,8 @@ export function info() {
         name: p.name,
         site: p.site,
         url: p.url,
+        shelf: p.shelf,
+        tags: JSON.parse(p.labels) as string[],
         category: p.category,
         priority: p.priority,
         autoPriority: p.autoPriority,
@@ -251,7 +272,15 @@ export async function browse(f: Filter = {}) {
     .sort((a, b) => (b.seen || b.published) - (a.seen || a.published))
     .slice(0, 20)
   const topic = topics.find((t) => t.name === f.topic) ?? { name: f.topic || '', v: [] }
+  const positive = f.tags?.map(normalize) || []
+  const negative = f.excludeTags?.map(normalize) || []
   const pool = items.filter((s) => {
+    if (f.shelf && f.shelf !== s.publisher.shelf) return false
+    if (positive.length || negative.length) {
+      const tags: string[] = JSON.parse(s.tags)
+      if (!positive.every((t) => tags.includes(t)) || negative.some((t) => tags.includes(t)))
+        return false
+    }
     if (view === 'saved' ? !s.saved : !s.publisher.active) return false
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && category(s) !== f.category) return false

@@ -39,7 +39,7 @@ export function SourceRefresh({
       else if (!result.errors.length) setMessage(added(result.added))
       reload()
     } catch {
-      setMessage('Could not reach Daybook')
+      setMessage('Could not reach News Junky')
     } finally {
       setPending(false)
     }
@@ -119,7 +119,7 @@ export function RefreshAll({
       }
     } catch {
       if (seq === version.current && (begin || previous.current?.running))
-        setProblem(begin ? 'Could not start refresh. Try again.' : 'Could not reach Daybook. Retrying…')
+        setProblem(begin ? 'Could not start refresh. Try again.' : 'Could not reach News Junky. Retrying…')
     } finally {
       if (begin) start(false)
     }
