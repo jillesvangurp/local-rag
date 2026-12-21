@@ -84,6 +84,7 @@ test('incremental ingestion preserves user state and only invalidates changed te
   assert.equal(story(1)?.saved, 1)
 })
 test('shelf lives, channel order, skip, catch up and Firefox matching', async () => {
+  await execute('edit_source', { id: 1, priority: 5 })
   ingest(1, [entry(1, 30)])
   ingest(2, [entry(2, 5)])
   ingest(3, [entry(3, 3)])
@@ -174,4 +175,46 @@ test('Firefox intersection drops non-matches and ignores hidden and unvisited UR
   } finally {
     rmSync(path, { recursive: true })
   }
+})
+test('automatic priority uses reading behavior and never assigns 5', async () => {
+  ingest(
+    4,
+    Array.from({ length: 15 }, (_, i) => entry(i)),
+  )
+  const channel = () => info().sources.find((s) => s.id === 4)!
+  assert.equal(channel().priority, 2)
+  run('update stories set visited=1')
+  assert.equal(channel().priority, 4)
+  assert.match(channel().explanation, /15 of 15/)
+  run('update stories set vote=1')
+  assert.equal(channel().priority, 4)
+  await execute('edit_source', { id: 4, priority: 1 })
+  assert.equal(channel().priority, 1)
+  await execute('edit_source', { id: 4, action: 'automatic' })
+  assert.equal(channel().priority, 4)
+  assert.equal(
+    info().sources.some((s) => s.priority === 5),
+    false,
+  )
+  await assert.rejects(execute('edit_source', { id: 4, priority: 6 }))
+})
+test('source budgets filter recommendations while the minimum works across views', async () => {
+  ingest(
+    2,
+    Array.from({ length: 18 }, (_, i) => entry(i)),
+  )
+  for (const [i, count] of [1, 3, 7, 15, 18].entries()) {
+    await execute('edit_source', { id: 2, priority: i + 1 })
+    assert.equal((await browse()).stories.length, count)
+    assert.equal((await browse({ view: 'queue' })).stories.length, 18)
+    assert.equal((await browse({ view: 'all', minPriority: 4 })).stories.length, i < 3 ? 0 : 18)
+  }
+  await execute('edit_source', { id: 1, priority: 5 })
+  ingest(1, [entry(1)])
+  assert.equal((await browse({ minPriority: 5 })).stories.length, 19)
+  assert.equal(info().quiet, 19)
+  await execute('feedback', { id: 1, action: 'read' })
+  prune(Date.now() + 95 * day)
+  assert.equal(info().quiet, 18)
+  assert.equal(story(1), undefined)
 })

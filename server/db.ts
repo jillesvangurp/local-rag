@@ -32,7 +32,13 @@ db.exec(`
 db.exec(`CREATE TABLE IF NOT EXISTS firefox(profile TEXT,updated INTEGER,error TEXT);
 INSERT INTO firefox SELECT '',0,'' WHERE NOT EXISTS (SELECT 1 FROM firefox);`)
 for (const [table, fields] of Object.entries({
-  sources: ["category TEXT DEFAULT 'auto'", 'cutoff INTEGER DEFAULT 0'],
+  sources: [
+    "category TEXT DEFAULT 'auto'",
+    'cutoff INTEGER DEFAULT 0',
+    'manual_priority INTEGER CHECK(manual_priority between 1 and 5)',
+    'hint INTEGER CHECK(hint between 1 and 4)',
+    "basis TEXT DEFAULT ''",
+  ],
   stories: ['visited INTEGER DEFAULT 0', 'ignore_visit INTEGER DEFAULT 0', 'skipped INTEGER DEFAULT 0'],
 })) {
   const cols = db.prepare('pragma table_info(' + table + ')').all()
@@ -45,6 +51,9 @@ export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
 export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
 export type Source = {
+  manual_priority: number | null
+  hint: number | null
+  basis: string
   category: string
   cutoff: number
   id: number
@@ -90,8 +99,6 @@ export const source = (id: number) => one<Source>('select * from sources where i
 export const story = (id: number) => one<Story>('select * from stories where id=?', id)
 export const sources = () =>
   all<Source>('select * from sources where active=1 order by name collate nocase')
-export const priority = (s: Source) =>
-  s.mode === 'auto' ? (s.volume <= 1 ? 'always' : s.volume >= 8 ? 'digest' : 'normal') : s.mode
 export function ingest(id: number, entries: Entry[]) {
   const cutoff = source(id)?.cutoff || 0
   let added = 0
@@ -158,7 +165,7 @@ function store(id: number, f: FeedResult) {
 }
 export async function follow(
   input: string,
-  mode = 'auto',
+  priority?: number,
   name = '',
   selector = '',
   category = 'auto',
@@ -176,10 +183,15 @@ export async function follow(
     site,
     f.kind,
     selector,
-    mode,
+    'auto',
     name,
   )!.id
-  run('update sources set category=? where id=?', category, id)
+  run(
+    'update sources set category=?,manual_priority=coalesce(?,manual_priority) where id=?',
+    category,
+    priority ?? null,
+    id,
+  )
   const added = store(id, f)
   if (fresh) catchUp(id)
   return { id, name: source(id)!.name, added }
@@ -246,7 +258,7 @@ export function prune(now = Date.now()) {
   run('delete from history where expires<?', now)
   run(`update stories set body='',links='[]' where saved=0 and arrived<? and body!=''`, now - 30 * day)
   const expired =
-    'saved=0 and (arrived<? or ((seen>0 or visited=1 or skipped>0) and arrived<?)) and voted<?'
+    'saved=0 and (seen>0 or visited=1 or skipped>0 or source not in (select id from sources where manual_priority=5 and active=1)) and (arrived<? or ((seen>0 or visited=1 or skipped>0) and arrived<?)) and voted<?'
   const cutoffs = [now - 90 * day, now - 30 * day, now - 180 * day]
   run(
     'insert or replace into history select source,url,? from stories where ' + expired,

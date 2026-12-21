@@ -18,11 +18,27 @@ Open [Daybook](http://127.0.0.1:4317/). The local script starts Ollama if needed
 ## Start reading
 
 1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. Daybook tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. Video and audio open at the publisher.
-2. **Never miss** protects occasional authors. Automatic priority estimates frequency from the latest 12 items. At most one post per day gets protected. Eight or more per day gets a stronger repetition penalty. Change the priority and class in Manage sources.
+2. **All priorities** sets a minimum for the current browser. Choose 4 and up to narrow your list or 5 only for the sources you never want to miss. Change a source’s slider from a story, the source page, or Manage sources. Reset restores the estimate.
 3. **Reading queue** shows unread items oldest first. Click a source to work through it in order. Catch up skips its existing backlog, excluding saved stories. Use Start with future posts only when adding a channel you already follow.
 4. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Use All stories for the unfiltered archive. **Discover** gives more weight to stories unlike recent reads and rotates independent publications alongside sites linked by your sources. This encourages variety but cannot establish whether a story is accurate or politically balanced.
 5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
 6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back.
+
+### Source priority
+
+| Priority | What appears in For you |
+| --- | --- |
+| 1 · Highlights only | One pick per source |
+| 2 · Selective | Up to three |
+| 3 · Regular | Up to seven |
+| 4 · High priority | Up to fifteen |
+| 5 · Never miss | Every unread item, also listed separately in Never miss |
+
+These limits apply before pagination and refresh as you read. Saved stories bypass the limits. Search, topic views, channel pages and the chronological queue keep the full eligible list. The minimum-priority control applies across views until you reset it to All priorities.
+
+Automatic estimates range from 1 to 4. They consider the latest 60 items per source, opened links, likes, saves, dislikes, publishing frequency and content type. Firefox visits count as opens, even when you only glanced at a link. A lack of history is weak evidence, especially for social posts read in a timeline. Manage sources shows each estimate’s basis. Manual choices always take precedence.
+
+Only an explicit choice of 5 protects unread stories from expiry and grouping. Use the MCP tool `edit_source` with `{"id":42,"priority":5}` to set a priority or `{"id":42,"action":"automatic"}` to reset. The `browse` tool accepts `minPriority` from 1 to 5.
 
 ### Bulk import
 
@@ -74,7 +90,7 @@ Local chat asks you to apply changes before executing them. MCP clients can exec
 - The Node server binds to loopback. Keep it private. Other processes on your computer can reach the API. Feed, article, image and favicon requests run through the server and contact public publishers. Reader text is rendered as plain text. The proxy checks public addresses on each redirect, limits response size and accepts only standard HTTP and HTTPS ports.
 - The scheduler runs while the server is open. It uses conditional requests when available, backs off after failures, and skips unchanged title and feed text. Querylight combines BM25 and vector ranking over titles and feed text. Stored embeddings are reused for related stories, grouping and feedback.
 - Background generation considers up to four recent items per publisher, one per video channel, and social posts on demand. Saved items can also be queued. Qwen chooses excerpts from the supplied text and proposes tags, names and a quality score. A feed excerpt is used when full text is unavailable. Model labels and chat responses can be wrong.
-- News leaves the main queue after four days, social posts after two, and long reads and videos after 90. Protected and saved stories bypass these display cutoffs. The archive keeps ordinary unread items for 90 days from ingestion and read, visited, or skipped items for 30. Ratings extend retention for 180 days from the vote. Unsaved extracted bodies expire at 30 days. A URL record lasts another 90 days after deletion to suppress reimports.
+- News leaves the main queue after four days, social posts after two, and long reads and videos after 90. Level 5 sources, low-volume level 4 publications and saved stories bypass these display cutoffs. The archive keeps ordinary unread items for 90 days from ingestion and read, visited, or skipped items for 30. Ratings extend retention for 180 days from the vote. Unsaved extracted bodies expire at 30 days. A URL record lasts another 90 days after deletion to suppress reimports.
 - SQLite lives in `data/daybook.sqlite` by default. Override with `READER_DB`. Stop the reader before copying the database and any adjacent WAL files, or use SQLite's backup command. Model files live in Ollama's store. Chat history stays in the open panel.
 
 ## Verify

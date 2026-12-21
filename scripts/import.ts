@@ -39,7 +39,7 @@ for (const raw of urls) {
   try {
     const url = sourceURL(raw)
     if (known.has(url) || known.has(raw)) continue
-    const { name, added } = await follow(url, 'auto', '', '', 'auto', fresh)
+    const { name, added } = await follow(url, undefined, '', '', 'auto', fresh)
     known.add(url)
     console.log(name, added)
     imported++

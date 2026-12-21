@@ -7,11 +7,12 @@ import {
   VectorFieldIndex,
   createSeededRandom,
 } from '@tryformation/querylight-ts'
-import { all, one, day, priority, type Story, type Source } from './db.ts'
+import { all, one, day, type Story, type Source } from './db.ts'
+import { classify, evidence } from './priority.ts'
 import { embedQuery, encoder } from './ai.ts'
 
 type Topic = { name: string; vector: string | null; encoder: string }
-type Item = Story & { v: number[]; publisher: Source; size: number }
+type Item = Story & { v: number[]; publisher: Source & ReturnType<typeof classify>; size: number }
 export const views = [
   'home',
   'all',
@@ -25,6 +26,7 @@ export const views = [
 ] as const
 export type Filter = {
   view?: (typeof views)[number]
+  minPriority?: number
   category?: string
   oldest?: boolean
   source?: number
@@ -41,11 +43,14 @@ const similarity = (a: number[], b: number[]) =>
   a.length && a.length === b.length ? cosineSimilarity(a, b) : 0
 const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
-  const publishers = new Map(all<Source>('select * from sources').map((s) => [s.id, s]))
   const rows = all<
     Story & { size: number }
   >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,summary,tags,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from stories order by published desc,id desc`)
+  const stats = evidence(rows)
+  const publishers = new Map(
+    all<Source>('select * from sources').map((s) => [s.id, { ...s, ...classify(s, stats.get(s.id)) }]),
+  )
   const items = rows.map((s) => ({ ...s, v: vec(s), publisher: publishers.get(s.source)! }))
   const topics = all<Topic>('select * from topics order by name').map((t) => ({
     name: t.name,
@@ -86,14 +91,21 @@ function category(s: Item) {
   if (s.publisher.kind === 'YouTube' || /^(www\.)?(youtube\.com|youtu\.be)$/.test(hostname(s.url)))
     return 'video'
   if (['Mastodon', 'Bluesky'].includes(s.publisher.kind)) return 'social'
-  if (s.size > 6200 || (s.size > 1600 && priority(s.publisher) !== 'digest')) return 'article'
+  if (s.size > 6200 || (s.size > 1600 && s.publisher.volume < 8)) return 'article'
   return 'news'
 }
 function done(s: Item) {
   return s.seen || s.visited || s.skipped
 }
 function expired(s: Item) {
-  if (priority(s.publisher) === 'always' || s.saved) return false
+  if (
+    s.publisher.priority === 5 ||
+    s.saved ||
+    (s.publisher.priority === 4 &&
+      s.publisher.volume <= 1 &&
+      ['Atom', 'RSS', 'Website'].includes(s.publisher.kind))
+  )
+    return false
   const days: Record<string, number> = { news: 4, social: 2, article: 90, video: 90 }
   return Date.now() - s.published > day * days[category(s)]
 }
@@ -102,6 +114,7 @@ function card(s: Item, reason = '', group: number[] = []) {
     id: s.id,
     source: s.source,
     name: s.publisher.name,
+    priority: s.publisher.priority,
     kind: s.publisher.kind,
     site: s.publisher.site,
     title: s.title,
@@ -137,8 +150,10 @@ export function info() {
         site: p.site,
         url: p.url,
         category: p.category,
-        mode: p.mode,
-        priority: priority(p),
+        priority: p.priority,
+        autoPriority: p.autoPriority,
+        manual: p.manual,
+        explanation: p.explanation,
         kind: p.kind,
         error: p.error,
         checked: p.checked,
@@ -146,7 +161,7 @@ export function info() {
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     topics: topics.map((t) => ({ name: t.name, count: unread.filter((s) => match(s, t)).length })),
-    quiet: unread.filter((s) => priority(s.publisher) === 'always').length,
+    quiet: unread.filter((s) => s.publisher.priority === 5).length,
     unread: unread.length,
     saved: items.filter((i) => i.saved).length,
     total: active.length,
@@ -235,6 +250,7 @@ export async function browse(f: Filter = {}) {
   const topic = topics.find((t) => t.name === f.topic) ?? { name: f.topic || '', v: [] }
   const pool = items.filter((s) => {
     if (view === 'saved' ? !s.saved : !s.publisher.active) return false
+    if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && category(s) !== f.category) return false
     if (view === 'skipped' && !s.skipped) return false
     if (view === 'queue' && (done(s) || expired(s))) return false
@@ -248,20 +264,27 @@ export async function browse(f: Filter = {}) {
     if ((f.source && s.source !== f.source) || (f.topic && !match(s, topic)) || (f.unread && done(s)))
       return false
     if (
-      (view === 'quiet' && priority(s.publisher) !== 'always') ||
+      (view === 'quiet' && s.publisher.priority !== 5) ||
       (view === 'media' && !s.media) ||
       (view === 'history' && !s.seen && !s.visited)
     )
       return false
-    if (['home', 'discover'].includes(view) && !f.query && !f.source && !f.topic && s.vote < 0)
+    if (
+      ['home', 'discover'].includes(view) &&
+      !f.query &&
+      !f.source &&
+      !f.topic &&
+      s.vote < 0 &&
+      s.publisher.priority < 5
+    )
       return false
     return true
   })
   const results = f.query && pool.length ? await search(f.query, pool) : null
-  const ranked = pool
+  let ranked = pool
     .filter((s) => !results || results.has(s.id))
     .map((s) => {
-      const mode = priority(s.publisher)
+      const level = s.publisher.priority
       const interest = topics.find((t) => match(s, t))
       const affinity = feedback.reduce(
         (sum, b) =>
@@ -274,15 +297,12 @@ export async function browse(f: Filter = {}) {
       let score = fresh + s.quality * 0.68 + (s.seen ? -2 : 0)
       let reason =
         interest?.name ||
-        (mode === 'always' ? 'Never miss' : affinity > 0.15 ? 'Based on your feedback' : 'Recent')
+        (level === 5 ? 'Never miss' : affinity > 0.15 ? 'Based on your feedback' : 'Recent')
       if (view === 'discover') {
         score += novelty * 1.7 - (interest ? 0.45 : 0)
         reason = 'Outside your usual reads'
       } else
-        score +=
-          (interest ? 0.55 : 0) +
-          Math.min(0.65, Math.max(-0.65, affinity)) +
-          (mode === 'always' ? 0.45 : mode === 'digest' ? -0.26 : 0)
+        score += (interest ? 0.55 : 0) + Math.min(0.65, Math.max(-0.65, affinity)) + (level - 3) * 0.32
       if (view === 'history') score = s.seen || s.published
       else if (view === 'skipped') score = s.skipped
       else if (f.oldest || view === 'queue') score = f.latest ? s.published : -s.published
@@ -292,6 +312,17 @@ export async function browse(f: Filter = {}) {
       return { s, score, reason, group: [] as number[] }
     })
     .sort((a, b) => b.score - a.score)
+  // Apply source budgets before pagination. A source view, search, topic or
+  // chronological queue still lets the reader inspect all eligible stories.
+  if (view === 'home' && !f.source && !f.query && !f.topic) {
+    const used = new Map<number, number>()
+    ranked = ranked.filter(({ s }) => {
+      if (s.saved || s.publisher.priority === 5) return true
+      const n = 1 + (used.get(s.source) || 0)
+      used.set(s.source, n)
+      return n <= [0, 1, 3, 7, 15][s.publisher.priority]
+    })
+  }
   const mix =
     !f.oldest && !f.latest && !f.source && !results && ['home', 'discover', 'quiet'].includes(view)
   const ordered: typeof ranked = []
@@ -301,7 +332,7 @@ export async function browse(f: Filter = {}) {
     const leads: typeof ranked = []
     for (const row of ranked) {
       const lead =
-        view === 'quiet'
+        view === 'quiet' || row.s.publisher.priority === 5
           ? null
           : leads
               .slice(-120)
@@ -319,7 +350,7 @@ export async function browse(f: Filter = {}) {
       for (const [i, row] of leads.entries()) {
         if (row.score < high) break
         const n = counts.get(row.s.source) || 0
-        const adjusted = row.score - n * (priority(row.s.publisher) === 'digest' ? 1.1 : 0.55)
+        const adjusted = row.score - n * (1.3 - row.s.publisher.priority * 0.2)
         if (adjusted > high) {
           high = adjusted
           best = i

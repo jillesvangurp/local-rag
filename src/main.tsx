@@ -50,7 +50,7 @@ import {
   types,
   age,
 } from './client.ts'
-import { Chat, Dialog, Logo, Settings as Preferences, Follow, Sources } from './panels.tsx'
+import { Chat, Dialog, Logo, Settings as Preferences, Follow, Sources, Priority } from './panels.tsx'
 const nav = [
   ['home', 'For you', Newspaper],
   ['quiet', 'Never miss', Star],
@@ -79,6 +79,9 @@ function Byline({ s }: { s: Card }) {
     <div className="by">
       <Logo id={s.source} name={s.name} kind={s.kind} />
       <b>{s.name}</b>
+      <span className={'rank rank' + s.priority} title={'Source priority ' + s.priority + ' of 5'}>
+        {s.priority}
+      </span>
       <span>·</span>
       <time title={new Date(s.published).toLocaleString()}>{age(s.published)}</time>
       {s.visited && <span>· Firefox</span>}
@@ -89,7 +92,10 @@ function Byline({ s }: { s: Card }) {
 }
 function App() {
   const [lib, library] = useState<Library>()
-  const [filter, apply] = useState<Filter>({ view: 'home' })
+  const [filter, apply] = useState<Filter>({
+    view: 'home',
+    minPriority: Number(localStorage.getItem('minimum')) || 1,
+  })
   const [page, show] = useState<Page>({ stories: [], more: false })
   const [suggestions, suggest] = useState<Suggestion[]>([])
   const [query, search] = useState('')
@@ -126,7 +132,9 @@ function App() {
   function go(f: Filter) {
     restore.current = false
     reset()
-    apply(f)
+    const minimum = f.minPriority ?? filter.minPriority ?? 1
+    localStorage.setItem('minimum', String(minimum))
+    apply({ ...f, minPriority: minimum })
     search(f.query || '')
     toggle(false)
     window.scrollTo(0, 0)
@@ -558,7 +566,20 @@ function App() {
               </button>
             </div>
           </div>
-          <Byline s={current} />
+          <div className="toolbar">
+            <Byline
+              s={{
+                ...current,
+                priority:
+                  lib?.sources.find((s) => s.id === current.source)?.priority ?? current.priority,
+              }}
+            />
+            {lib?.sources
+              .filter((s) => s.id === current.source)
+              .map((s) => (
+                <Priority key={s.id} source={s} change={change} />
+              ))}
+          </div>
           <h1>{current.title}</h1>
           <div className="toolbar">
             {actions(current, true)}
@@ -715,6 +736,7 @@ function App() {
               All posts
             </button>
             <button onClick={() => popup('sources', selected.name)}>Manage</button>
+            <Priority source={selected} key={selected.id} change={change} />
           </div>
         )}
         {newCount > 0 && (
@@ -740,6 +762,27 @@ function App() {
             })}
           </div>
           <div className="sort">
+            <label className={(filter.minPriority || 1) > 1 ? 'minimum active' : 'minimum'}>
+              <span>
+                {filter.minPriority === 5
+                  ? '5 only'
+                  : (filter.minPriority || 1) > 1
+                    ? 'Priority ' + filter.minPriority + '+'
+                    : 'All priorities'}
+                <ChevronDown />
+              </span>
+              <select
+                aria-label="Minimum priority"
+                value={filter.minPriority || 1}
+                onChange={(e) => go({ ...filter, minPriority: +e.target.value })}
+              >
+                <option value="1">All priorities</option>
+                <option value="2">2 and up</option>
+                <option value="3">3 and up</option>
+                <option value="4">4 and up</option>
+                <option value="5">5 only</option>
+              </select>
+            </label>
             {!['history', 'skipped'].includes(filter.view || '') && !filter.query && (
               <label>
                 <span>
@@ -804,11 +847,24 @@ function App() {
             <h2>
               {!lib?.total
                 ? 'Start your reading list'
-                : filter.query
-                  ? 'No results'
-                  : 'You’re caught up'}
+                : filter.view === 'quiet' && !lib?.sources.some((s) => s.priority === 5)
+                  ? 'Choose your must-reads'
+                  : filter.query || (filter.minPriority || 1) > 1
+                    ? 'No results'
+                    : 'You’re caught up'}
             </h2>
-            {!lib?.total ? (
+            {filter.view === 'quiet' && !lib?.sources.some((s) => s.priority === 5) ? (
+              <>
+                <p>Set a source to 5 to see every unread item here.</p>
+                <button className="outline" onClick={() => popup('sources')}>
+                  Manage sources
+                </button>
+              </>
+            ) : (filter.minPriority || 1) > 1 ? (
+              <button className="outline" onClick={() => go({ ...filter, minPriority: 1 })}>
+                Show all priorities
+              </button>
+            ) : !lib?.total ? (
               <>
                 <p>Follow a website, feed, Mastodon profile or YouTube channel.</p>
                 <button className="primary" onClick={() => popup('follow')}>

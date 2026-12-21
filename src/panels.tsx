@@ -12,7 +12,17 @@ import {
   Cloud,
   Play,
 } from 'lucide-react'
-import { request, tool, modes, types, type Library, type History, type Card, age } from './client.ts'
+import {
+  request,
+  tool,
+  priorityNames,
+  type Publisher,
+  types,
+  type Library,
+  type History,
+  type Card,
+  age,
+} from './client.ts'
 
 export function Logo({ id, name, kind }: { id: number; name: string; kind: string }) {
   const [failed, set] = useState(false)
@@ -105,7 +115,11 @@ export function Follow({
         const fd = new FormData(e.currentTarget)
         set(true)
         try {
-          await submit('follow', { ...Object.fromEntries(fd), fresh: fd.has('fresh') })
+          await submit('follow', {
+            ...Object.fromEntries(fd),
+            priority: Number(fd.get('priority')) || undefined,
+            fresh: fd.has('fresh'),
+          })
         } finally {
           set(false)
         }
@@ -128,8 +142,13 @@ export function Follow({
       <div className="pair">
         <label>
           Priority
-          <select name="mode">
-            <Options items={modes} />
+          <select name="priority">
+            {priorityNames.map((name, i) => (
+              <option value={i} key={i}>
+                {i ? i + ' · ' : ''}
+                {name}
+              </option>
+            ))}
           </select>
         </label>
         <label>
@@ -157,6 +176,58 @@ export function Follow({
     </form>
   )
 }
+export function Priority({
+  source,
+  change,
+}: {
+  source: Publisher
+  change: (name: string, args: object) => Promise<void>
+}) {
+  const [value, setValue] = useState(source.priority)
+  const pending = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    setValue(source.priority)
+  }, [source.id, source.priority])
+  const commit = () => {
+    const priority = pending.current
+    pending.current = undefined
+    if (priority !== undefined && priority !== source.priority)
+      void change('edit_source', { id: source.id, priority })
+  }
+  return (
+    <div className="level" title={source.explanation}>
+      <div>
+        <b>{value}</b> {priorityNames[value]}
+        {source.manual ? (
+          <button
+            title={'Reset to automatic (' + source.autoPriority + ')'}
+            onClick={() => change('edit_source', { id: source.id, action: 'automatic' })}
+          >
+            Reset
+          </button>
+        ) : (
+          <small>Auto</small>
+        )}
+      </div>
+      <input
+        aria-label={'Priority for ' + source.name}
+        aria-valuetext={value + ' · ' + priorityNames[value]}
+        type="range"
+        min="1"
+        max="5"
+        step="1"
+        value={value}
+        onChange={(e) => {
+          pending.current = +e.target.value
+          setValue(+e.target.value)
+        }}
+        onPointerUp={commit}
+        onBlur={commit}
+        onKeyUp={commit}
+      />
+    </div>
+  )
+}
 export function Sources({
   lib,
   change,
@@ -169,14 +240,17 @@ export function Sources({
   add: () => void
 }) {
   const [query, filter] = useState(initial)
-  const matches = lib.sources.filter((s) =>
-    (s.name + ' ' + s.kind + ' ' + s.url).toLowerCase().includes(query.trim().toLowerCase()),
+  const [level, setLevel] = useState(0)
+  const matches = lib.sources.filter(
+    (s) =>
+      (!level || s.priority === level) &&
+      (s.name + ' ' + s.kind + ' ' + s.url).toLowerCase().includes(query.trim().toLowerCase()),
   )
   return (
     <>
       <p>
-        Never miss keeps occasional authors in a separate inbox. High volume limits how often a publisher
-        appears in For you.
+        For you shows up to 1, 3, 7 or 15 picks per source at levels 1–4. Only you can set 5 to keep
+        every unread item in Never miss. Reset restores the estimate.
       </p>
       <div className="inline">
         <input
@@ -185,6 +259,19 @@ export function Sources({
           value={query}
           onChange={(e) => filter(e.target.value)}
         />
+        <select
+          className="level-filter"
+          aria-label="Filter by priority"
+          value={level}
+          onChange={(e) => setLevel(+e.target.value)}
+        >
+          <option value="0">All priorities</option>
+          {[5, 4, 3, 2, 1].map((n) => (
+            <option key={n} value={n}>
+              {n} · {lib.sources.filter((s) => s.priority === n).length} sources
+            </option>
+          ))}
+        </select>
         <button className="outline" onClick={add}>
           <Plus />
           Add source
@@ -203,15 +290,10 @@ export function Sources({
                 <small>
                   {s.kind} · {s.unread} unread · {s.checked ? age(s.checked) : 'Pending'}
                 </small>
+                <small>{s.explanation}</small>
               </span>
             </div>
-            <select
-              aria-label={'Priority for ' + s.name}
-              value={s.mode}
-              onChange={(e) => change('edit_source', { id: s.id, mode: e.target.value })}
-            >
-              <Options items={modes} />
-            </select>
+            <Priority key={s.id} source={s} change={change} />
             <select
               aria-label={'Type for ' + s.name}
               value={s.category}

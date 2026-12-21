@@ -1270,3 +1270,120 @@ nav > button {
   gap: 10px;
   font-size: 13.5px;
 }
+.by .rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.by .rank4,
+.by .rank5,
+.sort label.minimum.active {
+  background: var(--pale);
+  color: var(--green);
+  border-color: transparent;
+}
+.sort label.minimum {
+  border-radius: 6px;
+  padding: 6px 7px;
+}
+.level {
+  width: 181px;
+  flex-shrink: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.level > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.level b {
+  font-size: 14px;
+  color: var(--green);
+}
+.level small,
+.level button,
+.sources .level small {
+  margin: 0 0 0 auto;
+  font-size: 11px;
+}
+.level button {
+  text-decoration: underline;
+  color: var(--green);
+}
+dialog .level input[type='range'],
+.level input[type='range'] {
+  width: 100%;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.sourcefilter .level {
+  margin-left: auto;
+}
+dialog select.level-filter {
+  width: 147px;
+  margin: 0;
+}
+@media (max-width: 1260px) {
+  .tabs {
+    gap: 16px;
+  }
+  .sort {
+    gap: 9px;
+  }
+  .tabs svg {
+    display: none;
+  }
+}
+@media (max-width: 1120px) {
+  .tabs {
+    gap: 12px;
+  }
+  .tabs button,
+  .sort label {
+    font-size: 12px;
+  }
+}
+@media (max-width: 780px) {
+  .filters {
+    flex-wrap: wrap;
+  }
+  .sort {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    width: 100%;
+    margin-top: 12px;
+  }
+  .tabs {
+    gap: 17px;
+  }
+  .level {
+    width: 159px;
+  }
+  .wide .inline {
+    flex-wrap: wrap;
+  }
+  .wide .sourceName {
+    min-width: 100%;
+  }
+  .wide .sources select {
+    width: 110px;
+  }
+  .wide .sources > div {
+    gap: 5px;
+  }
+}

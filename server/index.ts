@@ -104,12 +104,9 @@ app.get(['/image/:id', '/icon/:id'], async (req, res) => {
 app.use(express.static(fileURLToPath(new URL('../dist', import.meta.url))))
 app.use(((err, _req, res, next) => {
   if (res.headersSent) return next(err)
-  res
-    .status(400)
-    .json({
-      error:
-        err instanceof z.ZodError ? err.issues[0].message : String(err.message || err).slice(0, 320),
-    })
+  res.status(400).json({
+    error: err instanceof z.ZodError ? err.issues[0].message : String(err.message || err).slice(0, 320),
+  })
 }) as express.ErrorRequestHandler)
 
 let syncing = false

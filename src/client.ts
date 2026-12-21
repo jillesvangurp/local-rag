@@ -28,12 +28,14 @@ export const types: Record<string, string> = {
   article: 'Long reads',
   video: 'Videos',
 }
-export const modes: Record<string, string> = {
-  auto: 'Automatic',
-  always: 'Never miss',
-  normal: 'Standard',
-  digest: 'High volume',
-}
+export const priorityNames = [
+  'Automatic',
+  'Highlights only',
+  'Selective',
+  'Regular',
+  'High priority',
+  'Never miss',
+]
 export const age = (time: number) => {
   const minutes = Math.floor((Date.now() - time) / 60000)
   if (minutes < 1) return 'Just now'
