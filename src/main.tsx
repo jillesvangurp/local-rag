@@ -561,7 +561,7 @@ function App() {
         <div className="brand-row">
           <button className="brand" onClick={() => go({ view: 'home' })}>
             <img alt="" src="/mark.svg" />
-            News Junky
+            News Agent
           </button>
           <Theme />
         </div>
@@ -1245,7 +1245,7 @@ function App() {
                 />
               </label>
               <p>
-                News Junky uses keywords and local embeddings to find relevant stories across your
+                News Agent uses keywords and local embeddings to find relevant stories across your
                 sources.
               </p>
               <button className="primary">

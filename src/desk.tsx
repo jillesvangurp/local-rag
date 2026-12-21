@@ -736,11 +736,11 @@ function Report({ nav }: { nav: Nav }) {
           }}
           title="Drag to your Firefox bookmarks toolbar"
         >
-          Save to News Junky ↗
+          Save to News Agent ↗
         </a>
       </div>
       <p className="note">
-        Drag Save to News Junky to your bookmarks toolbar to capture a page or find its feed. Seven daily
+        Drag Save to News Agent to your bookmarks toolbar to capture a page or find its feed. Seven daily
         SQLite backups are kept locally.
       </p>
       <div className="desk-controls">

@@ -139,7 +139,7 @@ export function Follow({
       </label>
       <p>
         Paste a site, RSS or Atom feed, Mastodon or Bluesky profile, YouTube channel or playlist. For
-        sites without a feed, News Junky follows article links.
+        sites without a feed, News Agent follows article links.
       </p>
       <div className="pair">
         <label>
@@ -393,7 +393,7 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
       {lib.ai.error && <p className="error">{lib.ai.error}</p>}
       <h3>Firefox history</h3>
       <p>
-        Hide links you’ve already visited. News Junky keeps only a match flag on each story. Your history
+        Hide links you’ve already visited. News Agent keeps only a match flag on each story. Your history
         stays on this device.
       </p>
       {h && h.profile === h.picker && <p>Selected Firefox folder · Checking every 15 minutes</p>}
@@ -434,7 +434,7 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
         !h.profiles.length && (
           <p>
             No accessible profile. Set <code>READER_FIREFOX_PROFILES</code> to the directory containing
-            your Firefox profiles and restart News Junky.
+            your Firefox profiles and restart News Agent.
           </p>
         )
       )}

@@ -62,7 +62,7 @@ const errors: Record<string, string> = {
   permission: 'Select the Firefox profile folder again to grant read access.',
   missing:
     'Choose the profile folder containing places.sqlite. Find it in Firefox under about:profiles.',
-  busy: 'Firefox is busy. News Junky will retry on the next check.',
+  busy: 'Firefox is busy. News Agent will retry on the next check.',
   database: 'Cannot read places.sqlite. Check the profile and try again.',
 }
 

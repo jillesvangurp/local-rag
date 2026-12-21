@@ -57,7 +57,7 @@ async function runRefresh(job: RefreshStatus) {
         try {
           await indexPending()
         } catch {
-          job.warnings.push('Indexing incomplete. News Junky will retry.')
+          job.warnings.push('Indexing incomplete. News Agent will retry.')
         }
       } else job.warnings.push('Vector search offline.')
       if (ready.chat) void work()

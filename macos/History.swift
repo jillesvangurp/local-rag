@@ -21,8 +21,8 @@ func choose() throws -> URL {
     app.setActivationPolicy(.accessory)
     app.activate()
     let panel = NSOpenPanel()
-    panel.title = "Daybook · Firefox history"
-    panel.message = "Choose the Firefox profile folder containing places.sqlite. Daybook checks visits to pending stories every 15 minutes."
+    panel.title = "News Agent · Firefox history"
+    panel.message = "Choose the Firefox profile folder containing places.sqlite. News Agent checks visits to pending stories every 15 minutes."
     panel.prompt = "Use Profile"
     panel.canChooseDirectories = true
     panel.canChooseFiles = false

@@ -120,7 +120,7 @@ app.get('/api/offline', (_, res) => {
   )
 })
 app.get('/api/export.opml', (_, res) =>
-  res.attachment('news-junky.opml').type('application/xml').send(opml()),
+  res.attachment('news-agent.opml').type('application/xml').send(opml()),
 )
 app.post('/api/backup', async (_, res) => res.json({ file: await snapshot() }))
 app.post('/api/activity', (req, res) => {
@@ -202,7 +202,7 @@ async function tick() {
   }
 }
 app.listen(port, '127.0.0.1', () => {
-  console.log('News Junky http://127.0.0.1:' + port)
+  console.log('News Agent http://127.0.0.1:' + port)
   prune()
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {

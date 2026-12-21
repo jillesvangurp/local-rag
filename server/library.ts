@@ -13,7 +13,7 @@ export function opml() {
     s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const feeds = sources().filter((p) => p.kind !== 'Clip')
   return (
-    '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0"><head><title>News Junky</title></head><body>\n' +
+    '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0"><head><title>News Agent</title></head><body>\n' +
     feeds
       .map(
         (p) =>

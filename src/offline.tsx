@@ -43,7 +43,7 @@ export function Offline() {
   return (
     <div className="desk offline">
       <div className="desk-controls">
-        <b>News Junky · Offline</b>
+        <b>News Agent · Offline</b>
         <button className="outline" onClick={() => location.reload()}>
           Reconnect
         </button>
