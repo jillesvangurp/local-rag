@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
-import { fetchFeed, type Entry } from './feeds.ts'
+import { fetchFeed, isYouTubeShort, type Entry } from './feeds.ts'
 import { web, DeferredRequest } from './net.ts'
 
 export const day = 86400000
@@ -62,6 +62,12 @@ for (const [table, fields] of Object.entries({
       db.exec('alter table ' + table + ' add column ' + f)
 }
 db.exec("update sources set succeeded=checked where succeeded=0 and checked>0 and error=''")
+// Hide previously imported Shorts without deleting read state or bookmarks.
+db.function('youtube_short', { deterministic: true }, (url, title, excerpt) =>
+  Number(isYouTubeShort(String(url), String(title), String(excerpt))),
+)
+db.exec(`create temp view readable as select * from stories
+  where case when url like '%youtu%' then not youtube_short(url,title,excerpt) else 1 end`)
 export const all = <T>(q: string, ...args: SQLInputValue[]) => db.prepare(q).all(...args) as T[]
 export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
@@ -118,7 +124,7 @@ export type Story = Entry & {
   voted: number
 }
 export const source = (id: number) => one<Source>('select * from sources where id=?', id)
-export const story = (id: number) => one<Story>('select * from stories where id=?', id)
+export const story = (id: number) => one<Story>('select * from readable where id=?', id)
 export const sources = () =>
   all<Source>('select * from sources where active=1 order by name collate nocase')
 export function ingest(id: number, entries: Entry[]) {
@@ -126,7 +132,11 @@ export function ingest(id: number, entries: Entry[]) {
   let added = 0
   const now = Date.now()
   for (const e of entries) {
-    if (e.published < now - 90 * day || one('select 1 from history where source=? and url=?', id, e.url))
+    if (
+      isYouTubeShort(e.url, e.title, e.excerpt) ||
+      e.published < now - 90 * day ||
+      one('select 1 from history where source=? and url=?', id, e.url)
+    )
       continue
     const fingerprint = hash(e.title + '\n' + e.excerpt)
     const old = one<Pick<Story, 'id' | 'fingerprint'>>(
@@ -174,7 +184,7 @@ function store(id: number, f: FeedResult) {
   const now = Date.now()
   const times = f.entries.map((e) => e.published)
   const sample = times.sort((a, b) => b - a).slice(0, 12)
-  const span = (Math.max(...sample) - Math.min(...sample)) / day
+  const span = sample.length ? (Math.max(...sample) - Math.min(...sample)) / day : 0
   const volume = sample.length / Math.max(1, span)
   const added = ingest(id, f.entries)
   run(
@@ -228,7 +238,7 @@ export function catchUp(id: number) {
   if (!source(id)) throw Error('Unknown source')
   run('update sources set cutoff=? where id=?', now, id)
   return run(
-    'update stories set skipped=? where source=? and seen=0 and visited=0 and skipped=0 and saved=0',
+    'update stories set skipped=? where id in (select id from readable where source=? and seen=0 and visited=0 and skipped=0 and saved=0)',
     now,
     id,
   ).changes

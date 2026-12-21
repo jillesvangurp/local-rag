@@ -87,7 +87,7 @@ app.get('/api/candidates', (_, res) => {
   }
   res.json(
     all(
-      'select id,url from stories where skipped=0 and seen=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
+      'select id,url from readable where skipped=0 and seen=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
     ),
   )
 })

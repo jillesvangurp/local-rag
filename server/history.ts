@@ -37,7 +37,7 @@ export function historySettings() {
     ...one<{ profile: string; updated: number; error: string }>(
       'select profile,updated,error from firefox',
     ),
-    matches: one<{ n: number }>('select count(*) n from stories where visited=1')!.n,
+    matches: one<{ n: number }>('select count(*) n from readable where visited=1')!.n,
   }
 }
 // Only keep the intersection in memory. Never return other visited URLs, titles, or timestamps.
@@ -109,7 +109,7 @@ export async function syncHistory(profile?: string, clear = false) {
   try {
     const candidates = new Map<string, number[]>()
     for (const s of all<{ url: string; id: number }>(
-      'select id,url from stories where seen=0 and skipped=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
+      'select id,url from readable where seen=0 and skipped=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
     )) {
       const key = web(s.url)
       if (key) candidates.set(key, [...(candidates.get(key) || []), s.id])

@@ -56,7 +56,7 @@ function library() {
   const rows = all<
     Story & { size: number }
   >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,section,genre,summary,tags,overrides,entities,quality,
- vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from stories order by published desc,id desc`)
+ vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
     all<Source>('select * from sources').map((s) => [

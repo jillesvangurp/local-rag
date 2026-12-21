@@ -62,7 +62,7 @@ export async function embedBatch() {
       t.name,
     )
   const batch = all<Story>(
-    `select id,title,excerpt,fingerprint from stories where (vector is null or encoder!=?)
+    `select id,title,excerpt,fingerprint from readable where (vector is null or encoder!=?)
  and ((source in (select id from sources where active=1) and skipped=0 and visited=0) or saved=1) order by published desc limit 24`,
     encoder,
   )
@@ -181,7 +181,7 @@ export async function summarize(s: Story) {
 export function candidates(count: number) {
   return all<Story>(
     `with queue as (
- select id,row_number() over(partition by source order by published desc,id) as pos from stories
+ select id,row_number() over(partition by source order by published desc,id) as pos from readable
  where source in (select id from sources where active=1) and skipped=0 and visited=0 and seen=0 and arrived>?)
  select stories.* from queue join stories using(id) where (pos<=case
    when source in (select id from sources where category='social' or kind in ('Mastodon','Bluesky')) then 0
@@ -213,7 +213,7 @@ export async function classifyHeadlines(limit = 12) {
   const rows = all<
     Pick<Story, 'id' | 'source' | 'title' | 'excerpt' | 'url' | 'section' | 'fingerprint'>
   >(
-    `select id,source,title,substr(excerpt,1,160) excerpt,url,section,fingerprint from stories
+    `select id,source,title,substr(excerpt,1,160) excerpt,url,section,fingerprint from readable
      where source in (select value from json_each(?))
        and genre_version<>? and published>? and seen=0 and visited=0 and skipped=0
      order by (genre_version='') desc, published desc,id desc`,

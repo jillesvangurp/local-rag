@@ -37,6 +37,16 @@ function timestamp(v: string) {
   const t = Date.parse(v)
   return t > 0 ? Math.min(t, Date.now()) : Date.now()
 }
+// YouTube normally uses /shorts/ even when the creator never tags the clip.
+// Watch and share URLs can also carry an explicit creator-supplied Shorts tag.
+export function isYouTubeShort(url: string, title = '', excerpt = '') {
+  if (!/^https?:\/\/(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)\//i.test(url)) return false
+  const { pathname, hostname } = new URL(url)
+  if (/^\/shorts\/[^/]+/i.test(pathname)) return true
+  if (pathname !== '/watch' && !hostname.endsWith('youtu.be')) return false
+  return /(?:^|\s)#(?:youtube|yt)?shorts\b/i.test(title + ' ' + excerpt)
+}
+
 export function parseFeed(xml: string, url: string): Feed {
   if (/<!ENTITY/i.test(xml)) throw Error('Unsupported XML entities')
   const root = parser.parse(xml)
@@ -60,7 +70,7 @@ export function parseFeed(xml: string, url: string): Feed {
     const raw = unescapeXml(val(link?.['@href'] || link || item.guid))
     if (!raw) continue
     const href = web(raw, url)
-    if (!href || href === url) continue
+    if (!href || href === url || isYouTubeShort(href)) continue
     const media = item['media:group'] || item
     const desc = unescapeXml(
       val(
@@ -76,7 +86,7 @@ export function parseFeed(xml: string, url: string): Feed {
     body.querySelectorAll('p,br,li,h1,h2,h3').forEach((e) => e.after(' '))
     const excerpt = clean(body.textContent || '').slice(0, 12000)
     const title = plain(unescapeXml(val(item.title))) || excerpt.slice(0, 108)
-    if (!title) continue
+    if (!title || isYouTubeShort(href, title, excerpt)) continue
     const attachments = [
       ...list(media['media:content']),
       ...list(item.enclosure),

@@ -339,3 +339,49 @@ test('Qwen only classifies fresh undecided news, reusing cached results until te
   assert.equal(story(1)?.genre, 'news')
   assert.equal(calls, 2)
 })
+
+test('YouTube filters Shorts in channel and playlist feeds without dropping ordinary videos', () => {
+  const xml = `<feed><title>Channel</title>
+    <entry><title>Untagged</title><link href="https://www.youtube.com/shorts/clip1?feature=share"/></entry>
+    <entry><title>Something #Shorts</title><link href="https://m.youtube.com/watch?v=clip2"/></entry>
+    <entry><title>Another clip</title><link href="https://youtu.be/clip3"/><summary>#YouTubeShorts</summary></entry>
+    <entry><title>How Shorts work</title><link href="https://www.youtube.com/watch?v=normal"/></entry>
+  </feed>`
+  for (const key of ['channel_id', 'playlist_id']) {
+    const feed = parseFeed(xml, 'https://www.youtube.com/feeds/videos.xml?' + key + '=abc')
+    assert.deepEqual(
+      feed.entries.map((s) => s.title),
+      ['How Shorts work'],
+    )
+    assert.equal(feed.entries[0].media, 'https://www.youtube.com/watch?v=normal')
+    assert.equal(parseFeed(xml.replace('watch?v=normal', 'shorts/normal'), feed.url).entries.length, 0)
+  }
+  assert.equal(ingest(4, [{ ...entry(1), url: 'https://youtube.com/shorts/test' }]), 0)
+  assert.equal(
+    ingest(1, [{ ...entry(2), url: 'https://example.net/shorts/test', title: 'Clothes #shorts' }]),
+    1,
+  )
+})
+
+test('old Shorts are absent from browsing, recommendations, AI and MCP even at priority five', async () => {
+  await execute('edit_source', { id: 4, priority: 5 })
+  ingest(4, [entry(1), entry(2)])
+  run("update stories set url='https://www.youtube.com/shorts/old',saved=1 where id=1")
+  run("update stories set encoder=?,vector='[1,0]'", encoder)
+  for (const view of ['queue', 'all', 'quiet'] as const) {
+    assert.deepEqual(
+      (await browse({ view })).stories.map((s) => s.id),
+      [2],
+    )
+  }
+  assert.equal((await browse({ view: 'saved' })).stories.length, 0)
+  assert.equal(info().sources.find((s) => s.id === 4)?.unread, 1)
+  assert.deepEqual(related(2), [])
+  assert.deepEqual(
+    candidates(10).map((s) => s.id),
+    [2],
+  )
+  assert.equal(story(1), undefined)
+  await assert.rejects(async () => execute('article', { id: 1 }), /Unknown story/)
+  assert.equal(db.prepare('select saved from stories where id=1').get()?.saved, 1)
+})
