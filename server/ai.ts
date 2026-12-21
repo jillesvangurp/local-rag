@@ -191,13 +191,22 @@ export function candidates(count: number) {
     count,
   )
 }
+let indexing: Promise<void> | undefined
+export function indexPending() {
+  return (indexing ??= (async () => {
+    while (await embedBatch()) {}
+  })().finally(() => {
+    indexing = undefined
+  }))
+}
+
 let busy = false
 export async function work() {
   if (busy) return
   busy = true
   try {
     const ready = await health()
-    if (ready.vectors) while (await embedBatch()) {}
+    if (ready.vectors) await indexPending()
     if (ready.chat) {
       for (const s of candidates(4)) {
         try {

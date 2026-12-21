@@ -50,6 +50,7 @@ import {
   types,
   age,
 } from './client.ts'
+import { RefreshAll, SourceRefresh } from './refresh.tsx'
 import { Chat, Dialog, Logo, Settings as Preferences, Follow, Sources, Priority } from './panels.tsx'
 const nav = [
   ['home', 'For you', Newspaper],
@@ -258,13 +259,7 @@ function App() {
       if (name === 'follow') {
         toast('Following ' + res.name + ' · ' + res.added + ' stories')
         go({ view: 'home' })
-      } else if (name === 'refresh')
-        toast(
-          res.added +
-            ' new stories' +
-            (res.errors?.length ? ' · ' + res.errors.length + ' feed errors' : ''),
-        )
-      else toast('Library updated')
+      } else toast('Library updated')
       if (name === 'topic' && filter.topic) go({ view: 'home' })
       update()
     } catch (e) {
@@ -722,6 +717,9 @@ function App() {
           </div>
         )}
         {selected && (
+          <SourceRefresh source={selected} key={selected.id} refreshing={refreshing} reload={update} />
+        )}
+        {selected && (
           <div className="inline wrap sourcefilter">
             <button
               className={filter.view === 'queue' ? 'tag' : ''}
@@ -924,18 +922,7 @@ function App() {
             )}
           </form>
           <div className="tools">
-            <button
-              className="icon"
-              title="Refresh feeds"
-              disabled={refreshing}
-              onClick={async () => {
-                spin(true)
-                await change('refresh', {})
-                spin(false)
-              }}
-            >
-              <RefreshCw className={refreshing ? 'spin' : ''} />
-            </button>
+            <RefreshAll reload={update} onRunning={spin} />
             <button className="outline" onClick={() => popup('follow')} aria-label="Add source">
               <Plus />
               <span>Add source</span>
@@ -969,7 +956,14 @@ function App() {
         >
           {dialog === 'follow' && <Follow submit={change} url={url} />}
           {dialog === 'sources' && lib && (
-            <Sources lib={lib} initial={url} add={() => popup('follow')} change={change} />
+            <Sources
+              lib={lib}
+              refreshing={refreshing}
+              reload={update}
+              initial={url}
+              add={() => popup('follow')}
+              change={change}
+            />
           )}
           {dialog === 'settings' && lib && <Preferences lib={lib} reload={update} />}
           {dialog === 'topic' && (

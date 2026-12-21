@@ -24,6 +24,12 @@ Open [Daybook](http://127.0.0.1:4317/). The local script starts Ollama if needed
 5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
 6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back.
 
+### Refresh sources
+
+**Refresh all** checks every active subscription immediately, including sources scheduled for later. The progress panel shows how many feeds have responded, new stories and any failed sources. Close it to keep reading and click the counter in the header to reopen it. The job continues across page reloads. Other tabs and full refresh requests from MCP join the same job. After fetching, Daybook checks Firefox visits if enabled and indexes pending stories when the embedding model is available. Qwen summaries continue in the background.
+
+**Fetch now** checks just one subscription from its page or Manage sources. Both show the last successful check in local time, including checks where the publisher reported no changes. A failure shows a separate attempt time and error. Hover over the timestamp to see when the next check is due.
+
 ### Source priority
 
 | Priority | What appears in For you |

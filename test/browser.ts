@@ -50,10 +50,43 @@ try {
     })
     page.setDefaultTimeout(5000)
     await page.route('**/icon/*', (route) => route.abort())
+    let started = 0,
+      finished = false
+    await page.route('**/api/refresh', (route) => {
+      if (route.request().method() === 'POST') started++
+      return route.fulfill({
+        json: {
+          running: started > 0 && !finished,
+          started,
+          phase: finished ? 'Refresh complete' : 'Checking sources',
+          total: 3,
+          checked: finished ? 3 : 1,
+          added: 1,
+          errors: [],
+          warnings: [],
+        },
+      })
+    })
     await page.goto('http://127.0.0.1:' + PORT + '/')
     const rows = page.locator('article')
     await rows.first().waitFor()
     assert.equal(await rows.count(), 3)
+    await page.getByRole('button', { name: 'Refresh all' }).click()
+    await page.getByText('1 of 3 sources · 1 new story').waitFor()
+    await page.getByRole('button', { name: 'Hide refresh progress' }).click()
+    await page.getByText('Reading queue').click()
+    await page.getByRole('button', { name: 'Show refresh progress' }).click()
+    await page.getByText('Checking sources').waitFor()
+    await page.reload()
+    await page.getByText('Checking sources').waitFor()
+    finished = true
+    await page.getByText('Refresh complete').waitFor()
+    assert.equal(started, 1)
+    await page.getByRole('button', { name: 'Dismiss refresh' }).click()
+    await page.route('**/api/tool/refresh', (route) => {
+      assert.deepEqual(route.request().postDataJSON(), { id: 1 })
+      return route.fulfill({ json: { added: 2, errors: [] } })
+    })
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByLabel('Read a local profile').selectOption('fixture')
     await page.getByText('1 story matched', { exact: false }).waitFor()
@@ -63,6 +96,12 @@ try {
     await page.getByLabel('Minimum priority').selectOption('5')
     await page.getByText('Show all priorities').waitFor()
     await page.getByTitle('Manage sources').click()
+    await page
+      .locator('dialog')
+      .getByText(/Refreshed /)
+      .waitFor()
+    await page.getByRole('button', { name: 'Fetch now for Sample' }).click()
+    await page.locator('dialog').getByText('2 new stories').waitFor()
     const slider = page.getByRole('slider', { name: 'Priority for Sample' })
     assert.equal(await slider.inputValue(), '4')
     await slider.press('ArrowRight')

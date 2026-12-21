@@ -157,6 +157,8 @@ export function info() {
         kind: p.kind,
         error: p.error,
         checked: p.checked,
+        succeeded: p.succeeded,
+        due: p.due,
         unread: unread.filter((s) => s.source === p.id).length,
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),

@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod'
 import { execute, mcp, chat } from './tools.ts'
 import { work } from './ai.ts'
+import { startRefresh, refreshStatus } from './refresh.ts'
 import { prune, refresh, story, source, all, run, one } from './db.ts'
 import { historySettings, syncHistory } from './history.ts'
 import { download } from './net.ts'
@@ -50,6 +51,12 @@ app.post('/mcp', async (req, res) => {
 })
 app.all('/mcp', (_, res) => {
   res.status(405).set('Allow', 'POST').end()
+})
+app.post('/api/refresh', (_, res) => {
+  res.status(202).json(startRefresh())
+})
+app.get('/api/refresh', (_, res) => {
+  res.set('Cache-Control', 'no-store').json(refreshStatus())
 })
 app.post('/api/tool/:name', async (req, res) => {
   const output = await execute(
@@ -115,7 +122,7 @@ app.use(((err, _req, res, next) => {
 
 let syncing = false
 async function tick() {
-  if (syncing) return
+  if (syncing || refreshStatus().running) return
   syncing = true
   try {
     await refresh()
@@ -132,7 +139,8 @@ app.listen(port, '127.0.0.1', () => {
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {
     const checkVisits = () => {
-      if (one("select 1 from firefox where profile<>''")) void syncHistory().catch(() => {})
+      if (!refreshStatus().running && one("select 1 from firefox where profile<>''"))
+        void syncHistory().catch(() => {})
     }
     checkVisits()
     setInterval(checkVisits, 900000).unref()

@@ -34,6 +34,7 @@ INSERT INTO firefox(profile,updated,error) SELECT '',0,'' WHERE NOT EXISTS (SELE
 for (const [table, fields] of Object.entries({
   firefox: ['bookmark TEXT'],
   sources: [
+    'succeeded INTEGER DEFAULT 0',
     "category TEXT DEFAULT 'auto'",
     'cutoff INTEGER DEFAULT 0',
     'manual_priority INTEGER CHECK(manual_priority between 1 and 5)',
@@ -47,6 +48,7 @@ for (const [table, fields] of Object.entries({
     if (!cols.some((c) => c.name === f.split(' ')[0]))
       db.exec('alter table ' + table + ' add column ' + f)
 }
+db.exec("update sources set succeeded=checked where succeeded=0 and checked>0 and error=''")
 export const all = <T>(q: string, ...args: SQLInputValue[]) => db.prepare(q).all(...args) as T[]
 export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
@@ -68,6 +70,7 @@ export type Source = {
   etag: string
   modified: string
   checked: number
+  succeeded: number
   due: number
   error: string
   failures: number
@@ -153,10 +156,11 @@ function store(id: number, f: FeedResult) {
   const volume = sample.length / Math.max(1, span)
   const added = ingest(id, f.entries)
   run(
-    'update sources set volume=?,etag=?,modified=?,checked=?,due=?,failures=0,error=? where id=?',
+    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=?,failures=0,error=? where id=?',
     volume,
     f.etag,
     f.modified,
+    now,
     now,
     now + (volume >= 8 ? 30 : volume > 1 ? 60 : 180) * 60000,
     '',
@@ -215,10 +219,12 @@ async function update(s: Source) {
     if (s.modified) headers['If-Modified-Since'] = s.modified
     const f = await fetchFeed(s.url, s.selector, headers, false)
     if (f) return store(s.id, f)
+    const now = Date.now()
     run(
-      "update sources set checked=?,due=?,failures=0,error='' where id=?",
-      Date.now(),
-      Date.now() + (s.volume >= 8 ? 30 : 180) * 60000,
+      "update sources set checked=?,succeeded=?,due=?,failures=0,error='' where id=?",
+      now,
+      now,
+      now + (s.volume >= 8 ? 30 : 180) * 60000,
       s.id,
     )
   } catch (error) {
@@ -232,9 +238,16 @@ async function update(s: Source) {
   }
   return 0
 }
-export async function refresh(id?: number, force = false) {
+export async function refresh(
+  id?: number,
+  force = false,
+  report?: (checked: number, total: number, added: number) => void,
+) {
   const pending = sources().filter((s) => (!id || id === s.id) && (force || s.due <= Date.now()))
+  const total = pending.length
+  let checked = 0
   let added = 0
+  report?.(checked, total, added)
   async function worker() {
     for (let s; (s = pending.shift());) {
       const key = s.id
@@ -245,6 +258,7 @@ export async function refresh(id?: number, force = false) {
         )
       const count = await jobs.get(key)!
       added += count
+      report?.(++checked, total, added)
     }
   }
   await Promise.all([worker(), worker(), worker()])
@@ -252,7 +266,7 @@ export async function refresh(id?: number, force = false) {
     added,
     errors: sources()
       .filter((s) => s.error && (!id || s.id === id))
-      .map((s) => s.name + ': ' + s.error),
+      .map((s) => s.name + ' (' + s.kind + ') · ' + s.error),
   }
 }
 export function prune(now = Date.now()) {

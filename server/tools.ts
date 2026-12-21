@@ -1,3 +1,4 @@
+import { refreshAll } from './refresh.ts'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { browse, categories, details, info, related, suggestions, views } from './rank.ts'
@@ -187,7 +188,7 @@ export const tools: Record<string, Tool> = {
   refresh: tool(
     'Check publishers for new stories now. Optionally select one source ID.',
     z.object({ id: id.optional() }),
-    ({ id }) => refresh(id, true),
+    ({ id }) => (id ? refresh(id, true) : refreshAll()),
     true,
   ),
 }

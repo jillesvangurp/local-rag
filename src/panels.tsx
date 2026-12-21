@@ -1,3 +1,4 @@
+import { SourceRefresh } from './refresh.tsx'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -230,12 +231,16 @@ export function Priority({
 }
 export function Sources({
   lib,
+  reload,
+  refreshing,
   change,
   add,
   initial,
 }: {
   lib: Library
   initial: string
+  reload: () => void
+  refreshing: boolean
   change: (name: string, args: object) => Promise<void>
   add: () => void
 }) {
@@ -288,7 +293,7 @@ export function Sources({
               <span>
                 {s.name}
                 <small>
-                  {s.kind} · {s.unread} unread · {s.checked ? age(s.checked) : 'Pending'}
+                  {s.kind} · {s.unread} unread
                 </small>
                 <small>{s.explanation}</small>
               </span>
@@ -311,6 +316,7 @@ export function Sources({
             >
               <Trash2 />
             </button>
+            <SourceRefresh compact source={s} refreshing={refreshing} reload={reload} />
             {s.error && <p className="error">{s.error}</p>}
           </div>
         ))}
