@@ -321,13 +321,17 @@ export function Sources({
 export function Settings({ lib, reload }: { lib: Library; reload: () => void }) {
   const [h, set] = useState<History>()
   const [error, setError] = useState('')
+  const [checking, setChecking] = useState(false)
   function sync(body?: object) {
+    setError('')
+    setChecking(true)
     request<History>('firefox', body)
       .then((data) => {
         set(data)
         if (body) reload()
       })
       .catch((e) => setError(e.message))
+      .finally(() => setChecking(false))
   }
   useEffect(() => {
     sync()
@@ -346,42 +350,75 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
         Hide links you’ve already visited. Daybook keeps only a match flag on each story. Your history
         stays on this device.
       </p>
-      {h?.profiles.length ? (
+      {h && h.profile === h.picker && <p>Selected Firefox folder · Checking every 15 minutes</p>}
+      {h && h.profiles.length > 0 && h.profile !== h.picker && (
         <label>
           Read a local profile every 15 minutes
-          <select value={h.profile} onChange={(e) => sync({ profile: e.target.value })}>
+          <select
+            disabled={checking}
+            value={h.profile}
+            onChange={(e) => sync({ profile: e.target.value })}
+          >
             <option value="">Off</option>
             {h.profiles.map((p) => (
               <option key={p}>{p}</option>
             ))}
           </select>
         </label>
-      ) : document.documentElement.dataset.firefoxMatches !== undefined ? (
+      )}
+      {h?.canChoose ? (
+        <>
+          {(!h.profile || h.error) && (
+            <p>
+              In Firefox, open <code>about:profiles</code> and find the active profile’s Root Directory.
+              Choose that folder to allow read-only checks every 15 minutes.
+            </p>
+          )}
+          <button disabled={checking} className="outline" onClick={() => sync({ profile: h.picker })}>
+            {h.profile === h.picker ? 'Change Firefox folder' : 'Choose Firefox folder…'}
+          </button>
+        </>
+      ) : h?.macOS && !h.profiles.length ? (
         <p>
-          Temporary add-on active. Reload Daybook to check again. Remove the add-on in Firefox to stop
-          matching.
+          Run <code>npm run firefox:build</code> in the project and reopen Settings to choose a profile
+          folder.
         </p>
       ) : (
-        <p>
-          No accessible profile. In Firefox, open <code>about:debugging</code> → This Firefox → Load
-          Temporary Add-on and select <code>firefox/manifest.json</code> in this project. Reload Daybook
-          in Firefox to check for matches.
-        </p>
+        h &&
+        !h.profiles.length && (
+          <p>
+            No accessible profile. Set <code>READER_FIREFOX_PROFILES</code> to the directory containing
+            your Firefox profiles and restart Daybook.
+          </p>
+        )
+      )}
+      {!h?.profile && document.documentElement.dataset.firefoxMatches !== undefined && (
+        <p>Temporary add-on active. Remove it in Firefox to stop checking on reload.</p>
       )}
       <p>
-        {h?.matches || 0} stories matched {h?.updated ? ' · Checked ' + age(h.updated) : ''}
+        {h?.matches || 0} {h?.matches === 1 ? 'story' : 'stories'} matched{' '}
+        {checking ? ' · Checking…' : h?.updated ? ' · Checked ' + age(h.updated) : ''}
       </p>
       <div className="inline">
         {h?.profile && (
-          <button className="outline" onClick={() => sync({})}>
-            Check now
-          </button>
+          <>
+            <button disabled={checking} className="outline" onClick={() => sync({})}>
+              Check now
+            </button>
+            <button disabled={checking} className="outline" onClick={() => sync({ profile: '' })}>
+              Turn off
+            </button>
+          </>
         )}
-        <button className="outline" onClick={() => sync({ clear: true, profile: '' })}>
-          Turn off profile & clear matches
+        <button
+          disabled={checking}
+          className="outline"
+          onClick={() => sync({ clear: true, profile: '' })}
+        >
+          {h?.profile ? 'Turn off & clear matches' : 'Clear matches'}
         </button>
       </div>
-      {(h?.error || error) && <p className="error">{h?.error || error}</p>}
+      {(error || h?.error) && <p className="error">{error || h?.error}</p>}
       <h3>Reading history</h3>
       <p>
         News leaves For you after 4 days and social posts after 2. Never miss stays in your inbox. Read

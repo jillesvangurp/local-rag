@@ -1,16 +1,23 @@
 import { DatabaseSync } from 'node:sqlite'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, readdirSync } from 'node:fs'
 import { all, one, run, db } from './db.ts'
 import { web } from './net.ts'
 
+const helper = fileURLToPath(
+  new URL('../data/Daybook Firefox.app/Contents/MacOS/DaybookFirefox', import.meta.url),
+)
+const picker = '@macOS'
 const root =
-  process.platform === 'darwin'
+  process.env.READER_FIREFOX_PROFILES ||
+  (process.platform === 'darwin'
     ? join(homedir(), 'Library/Application Support/Firefox/Profiles')
     : process.platform === 'win32'
       ? join(process.env.APPDATA || '', 'Mozilla/Firefox/Profiles')
-      : join(homedir(), '.mozilla/firefox')
+      : join(homedir(), '.mozilla/firefox'))
 function profiles() {
   try {
     if (!existsSync(root)) return []
@@ -24,7 +31,12 @@ function profiles() {
 export function historySettings() {
   return {
     profiles: profiles(),
-    ...one<{ profile: string; updated: number; error: string }>('select * from firefox'),
+    macOS: process.platform === 'darwin',
+    canChoose: process.platform === 'darwin' && existsSync(helper),
+    picker,
+    ...one<{ profile: string; updated: number; error: string }>(
+      'select profile,updated,error from firefox',
+    ),
     matches: one<{ n: number }>('select count(*) n from stories where visited=1')!.n,
   }
 }
@@ -46,39 +58,103 @@ export function matchHistory(file: string, urls: Map<string, number[]>) {
   }
   return ids
 }
-export function syncHistory(profile?: string, clear = false) {
+const errors: Record<string, string> = {
+  permission: 'Select the Firefox profile folder again to grant read access.',
+  missing:
+    'Choose the profile folder containing places.sqlite. Find it in Firefox under about:profiles.',
+  busy: 'Firefox is busy. Daybook will retry on the next check.',
+  database: 'Cannot read places.sqlite. Check the profile and try again.',
+}
+
+type Result = { ids: number[]; bookmark?: string; error?: string }
+function macMatches(candidates: Map<string, number[]>, bookmark?: string) {
+  return new Promise<Result>((resolve, reject) => {
+    const child = execFile(
+      helper,
+      bookmark ? [] : ['choose'],
+      {
+        timeout: bookmark ? 45000 : 240000,
+        maxBuffer: 8 * 1024 * 1024,
+      },
+      (err, output) => {
+        if (!err) {
+          try {
+            const result = JSON.parse(output)
+            if (Array.isArray(result.ids)) return resolve(result)
+          } catch {
+            /* Do not log helper output. */
+          }
+        }
+        reject(Error('Firefox helper unavailable. Run npm run firefox:build and retry.'))
+      },
+    )
+    child.stdin!.on('error', () => {}) // execFile handles a failed launch
+    child.stdin!.end(JSON.stringify({ candidates: Object.fromEntries(candidates), bookmark }))
+  })
+}
+
+let checking = false
+export async function syncHistory(profile?: string, clear = false) {
+  if (checking) throw Error('A Firefox check is already running.')
   const settings = historySettings()
-  if (clear) run('update stories set visited=0 where visited=1')
-  if (profile !== undefined) {
-    if (profile && !settings.profiles.includes(profile)) throw Error('Unknown Firefox profile')
-    run("update firefox set profile=?,error='',updated=0", profile)
-  }
   const name = profile ?? settings.profile
-  if (!name || clear) return historySettings()
+  if (profile && !(profile === picker ? settings.canChoose : settings.profiles.includes(profile)))
+    throw Error('Unknown Firefox profile')
+  if (clear) run('update stories set visited=0 where visited=1')
+  if (clear || !name) {
+    run("update firefox set profile='',bookmark=null,error='',updated=0")
+    return historySettings()
+  }
+  checking = true
   try {
-    if (!settings.profiles.includes(name)) throw Error('Firefox profile unavailable')
     const candidates = new Map<string, number[]>()
     for (const s of all<{ url: string; id: number }>(
-      'select id,url from stories where seen=0 and skipped=0 and visited=0 and ignore_visit=0',
+      'select id,url from stories where seen=0 and skipped=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
     )) {
       const key = web(s.url)
-      candidates.set(key, [...(candidates.get(key) || []), s.id])
+      if (key) candidates.set(key, [...(candidates.get(key) || []), s.id])
     }
-    if (candidates.size) {
-      const ids = matchHistory(join(root, name, 'places.sqlite'), candidates)
-      const mark = db.prepare('update stories set visited=1 where id=?')
-      db.exec('begin')
-      try {
-        for (const id of ids) mark.run(id)
-        db.exec('commit')
-      } catch (e) {
-        db.exec('rollback')
-        throw e
-      }
+    let ids: Iterable<number>
+    let bookmark: string | null = null
+    if (name === picker) {
+      // Only a deliberate UI request can open a folder picker.
+      const saved =
+        profile === undefined
+          ? one<{ bookmark: string }>('select bookmark from firefox')?.bookmark
+          : undefined
+      if (profile === undefined && !saved) throw Error(errors.permission)
+      const result = await macMatches(candidates, saved)
+      if (result.error === 'cancelled') return historySettings()
+      if (result.error) throw Error(errors[result.error] || errors.database)
+      bookmark = result.bookmark ?? saved ?? null
+      if (!bookmark) throw Error(errors.permission)
+      ids = result.ids
+    } else {
+      if (!settings.profiles.includes(name)) throw Error('Firefox profile unavailable')
+      ids = matchHistory(join(root, name, 'places.sqlite'), candidates)
     }
-    run("update firefox set updated=?,error=''", Date.now())
-  } catch {
-    run("update firefox set error='Firefox database unavailable. Close Firefox and retry.'")
+    const mark = db.prepare(
+      'update stories set visited=1 where id=? and seen=0 and skipped=0 and ignore_visit=0',
+    )
+    db.exec('begin')
+    try {
+      for (const id of ids) mark.run(id)
+      run("update firefox set profile=?,bookmark=?,updated=?,error=''", name, bookmark, Date.now())
+      db.exec('commit')
+    } catch (e) {
+      db.exec('rollback')
+      throw e
+    }
+  } catch (e) {
+    const message =
+      e instanceof Error &&
+      (Object.values(errors).includes(e.message) || e.message.startsWith('Firefox helper unavailable'))
+        ? e.message
+        : errors.database
+    if (profile !== undefined) throw Error(message)
+    run('update firefox set error=?', message)
+  } finally {
+    checking = false
   }
   return historySettings()
 }

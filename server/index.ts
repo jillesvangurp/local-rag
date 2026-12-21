@@ -67,13 +67,17 @@ app.post('/api/chat', async (req, res) => {
 app.get('/api/firefox', (_, res) => {
   res.json(historySettings())
 })
-app.post('/api/firefox', (req, res) => {
+app.post('/api/firefox', async (req, res) => {
   const { profile, clear } = z
     .object({ profile: z.string().optional(), clear: z.boolean().optional() })
     .parse(req.body)
-  res.json(syncHistory(profile, clear))
+  res.json(await syncHistory(profile, clear))
 })
 app.get('/api/candidates', (_, res) => {
+  if (one("select 1 from firefox where profile<>''")) {
+    res.json([])
+    return
+  }
   res.json(
     all(
       'select id,url from stories where skipped=0 and seen=0 and visited=0 and ignore_visit=0 and source in (select id from sources where active=1)',
@@ -115,8 +119,6 @@ async function tick() {
   syncing = true
   try {
     await refresh()
-    const settings = one<{ profile: string; updated: number }>('select * from firefox')
-    if (settings?.profile && Date.now() - settings.updated > 900000) syncHistory()
     await work()
   } catch (e) {
     console.error(String(e))
@@ -129,6 +131,11 @@ app.listen(port, '127.0.0.1', () => {
   prune()
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {
+    const checkVisits = () => {
+      if (one("select 1 from firefox where profile<>''")) void syncHistory().catch(() => {})
+    }
+    checkVisits()
+    setInterval(checkVisits, 900000).unref()
     void tick()
     setInterval(tick, 30000).unref()
   }

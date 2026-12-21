@@ -30,8 +30,9 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS history(source INTEGER, url TEXT, expires INTEGER, PRIMARY KEY(source,url));
 `)
 db.exec(`CREATE TABLE IF NOT EXISTS firefox(profile TEXT,updated INTEGER,error TEXT);
-INSERT INTO firefox SELECT '',0,'' WHERE NOT EXISTS (SELECT 1 FROM firefox);`)
+INSERT INTO firefox(profile,updated,error) SELECT '',0,'' WHERE NOT EXISTS (SELECT 1 FROM firefox);`)
 for (const [table, fields] of Object.entries({
+  firefox: ['bookmark TEXT'],
   sources: [
     "category TEXT DEFAULT 'auto'",
     'cutoff INTEGER DEFAULT 0',

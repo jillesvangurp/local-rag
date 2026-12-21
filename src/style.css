@@ -1387,3 +1387,7 @@ dialog select.level-filter {
     gap: 5px;
   }
 }
+
+.prefs .inline {
+  flex-wrap: wrap;
+}

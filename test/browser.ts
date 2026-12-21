@@ -2,11 +2,19 @@ import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 const dir = mkdtempSync(join(tmpdir(), 'daybook-test-'))
 process.env.READER_DB = join(dir, 'reader.sqlite')
+process.env.READER_FIREFOX_PROFILES = dir
+mkdirSync(join(dir, 'fixture'))
+const fixture = new DatabaseSync(join(dir, 'fixture', 'places.sqlite'))
+fixture.exec(
+  "create table moz_places(url text,last_visit_date integer,hidden integer); insert into moz_places values ('https://example.org/1',1,0)",
+)
+fixture.close()
 const { run, ingest, db } = await import('../server/db.ts')
 run(
   "insert into sources(id,name,url,site,mode,kind,checked) values(1,'Sample','https://example.org/rss','https://example.org','always','RSS',?)",
@@ -46,6 +54,12 @@ try {
     const rows = page.locator('article')
     await rows.first().waitFor()
     assert.equal(await rows.count(), 3)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByLabel('Read a local profile').selectOption('fixture')
+    await page.getByText('1 story matched', { exact: false }).waitFor()
+    await page.getByRole('button', { name: 'Turn off & clear matches' }).click()
+    await page.getByText('0 stories matched', { exact: false }).waitFor()
+    await page.keyboard.press('Escape')
     await page.getByLabel('Minimum priority').selectOption('5')
     await page.getByText('Show all priorities').waitFor()
     await page.getByTitle('Manage sources').click()

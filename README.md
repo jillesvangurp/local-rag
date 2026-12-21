@@ -51,9 +51,15 @@ The importer also takes a text file with one URL per line. It skips known URLs. 
 
 ### Firefox
 
-In Firefox open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:4317/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs to the reader. It runs on page load at this exact address. Firefox removes temporary extensions on restart. A visit can be a quick look. It does not prove a video was watched or an article finished. Other URL variants and devices may not match.
+Daybook can check Firefox history without an extension. Turn this on under **Settings → Firefox history**. Choose a detected profile or set `READER_FIREFOX_PROFILES` to the directory containing profile folders before starting the server.
 
-Alternatively, if the reader process has access to a local Firefox profile, select it under Settings. Every 15 minutes Daybook compares the story URLs to a read-only view of `places.sqlite`, discarding unrelated URLs. Profile matching is off by default. To undo, remove the add-on if loaded, then clear matches in Settings. Explicitly marking a story unread prevents automatic matching for it.
+On macOS, use the folder picker when Firefox is running or macOS restricts access. Build the sandboxed helper once with `npm run firefox:build` (requires Swift and the macOS SDK). Reopen Settings and click **Choose Firefox folder**. Select the active profile’s **Root Directory**, listed in Firefox at `about:profiles`. The folder must contain `places.sqlite`. Daybook stores a read-only macOS permission bookmark locally. If permission expires or the helper is rebuilt, select the folder again.
+
+The server checks on startup and every 15 minutes while running. **Check now** runs an immediate check. The Mac helper opens the database read-only. When Firefox holds an exclusive lock, the helper temporarily copies the database and its write-ahead log into its private temporary directory, checks for changes during the copy, then deletes the snapshot after use. Only matching story IDs and the permission bookmark return to Daybook. The reader stores a visit flag on each match. Unrelated history stays out of the reader database, logs, chat and MCP.
+
+A visit can be a quick look. It does not prove a video was watched or an article finished. Mark a story unread to exempt it from future checks. **Turn off** forgets the folder permission and preserves existing matches. **Turn off & clear matches** also removes the Firefox flags.
+
+For a one-off check without profile access, open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:4317/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs on page load. While a profile is selected the server sends it no candidates. Remove the add-on or restart Firefox to stop it.
 
 ## Connect an assistant
 
@@ -103,3 +109,5 @@ npm run test:browser
 ```
 
 Tests use temporary databases. The browser test can use an existing Chromium executable via `CHROMIUM`. To test the API manually without scheduled refresh or AI work, set `READER_NO_WORKERS=1`.
+
+On macOS, run `TEST_MAC_HELPER=1 npm test` to include the Swift matcher against an exclusively locked test database.
