@@ -1,3 +1,4 @@
+import { references } from './links.ts'
 import { sectionGenre } from './genre.ts'
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
@@ -6,6 +7,8 @@ import { download, web, type RequestPolicy } from './net.ts'
 
 export type Entry = {
   section?: string
+  seconds?: number
+  audio?: boolean
   title: string
   url: string
   excerpt: string
@@ -98,6 +101,11 @@ export function parseFeed(xml: string, url: string): Feed {
     )
     const src = img?.['@url'] || body.querySelector('img')?.getAttribute('src')
     entries.push({
+      seconds:
+        val(item['itunes:duration'] || av?.['@duration'])
+          .split(':')
+          .reduce((n, t) => n * 60 + Number(t || 0), 0) || 0,
+      audio: !!av && /^audio/.test(av['@type'] || av['@medium']),
       section: sectionGenre(list(item.category).map((v) => unescapeXml(val(v?.['@term'] || v)))),
       title: title.slice(0, 400),
       url: href,
@@ -245,6 +253,7 @@ export async function extract(input: string) {
   const image = document
     .querySelector('meta[property="og:image"],meta[name="twitter:image"]')
     ?.getAttribute('content')
+  const citations = references(document, url).filter((l) => l.kind !== 'Reference')
   const parsed = new Readability(document, { maxElemsToParse: 50000 }).parse()
   if (!parsed) throw Error('No readable text')
   const fragment = JSDOM.fragment(parsed.content || '')
@@ -259,5 +268,11 @@ export async function extract(input: string) {
     .map((e) => clean(e.textContent || ''))
     .filter(Boolean)
   const body = paragraphs.length ? paragraphs.join('\n\n') : clean(parsed.textContent || '')
-  return { body: body.slice(0, 65000), image: image ? web(image, url) : '', links }
+  return {
+    citations,
+    title: parsed.title || '',
+    body: body.slice(0, 65000),
+    image: image ? web(image, url) : '',
+    links,
+  }
 }

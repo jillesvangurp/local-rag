@@ -1,3 +1,7 @@
+import { card, current } from './rank.ts'
+import { activity, opml, maintain, snapshot, prepareOffline } from './library.ts'
+import { prepareMorning } from './desk.ts'
+import { nextVideo, audioFile } from './media.ts'
 import express from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
@@ -18,14 +22,15 @@ app.use((req, res, next) => {
   if (
     !hosts.includes(req.get('host') || '') ||
     (origin && !hosts.includes(origin.replace(/^http:\/\//, ''))) ||
-    req.get('sec-fetch-site') === 'cross-site'
+    (req.get('sec-fetch-site') === 'cross-site' &&
+      !(req.method === 'GET' && req.path === '/' && req.get('sec-fetch-mode') === 'navigate'))
   ) {
     res.sendStatus(403)
     return
   }
   res.set({
     'Content-Security-Policy':
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Resource-Policy': 'same-origin',
@@ -97,10 +102,71 @@ app.post('/api/visited', (req, res) => {
     run('update stories set visited=1 where id=? and seen=0 and skipped=0 and ignore_visit=0', id)
   res.json({ ok: true })
 })
+app.post('/api/offline', async (_, res) => {
+  await prepareOffline()
+  res.json({ ok: true })
+})
+app.get('/api/offline', (_, res) => {
+  const saved = new Map(
+    all<{ id: number; text: string; stored: number }>(
+      "select s.id,coalesce(nullif(s.body,''),s.excerpt) text,exists(select 1 from offline_images i where i.story=s.id) stored from readable s where s.saved=1",
+    ).map((r) => [r.id, r]),
+  )
+  res.set('Cache-Control', 'no-store').json(
+    current().items.flatMap((s) => {
+      const r = saved.get(s.id)
+      return r ? [{ ...card(s), text: r.text, image: !!r.stored }] : []
+    }),
+  )
+})
+app.get('/api/export.opml', (_, res) =>
+  res.attachment('news-junky.opml').type('application/xml').send(opml()),
+)
+app.post('/api/backup', async (_, res) => res.json({ file: await snapshot() }))
+app.post('/api/activity', (req, res) => {
+  const a = z
+    .object({ id: z.number().int().positive(), seconds: z.number().int().min(1).max(60) })
+    .parse(req.body)
+  res.json(activity(a.id, a.seconds))
+})
+app.get('/audio/:id', async (req, res) => {
+  const file = audioFile(Number(req.params.id))
+  const audio = await file.data
+  const size = audio.length
+  res.set({
+    'Accept-Ranges': 'bytes',
+    'Content-Type': file.mime,
+    'Cache-Control': 'private, max-age=3600',
+  })
+  const range = req.range(size)
+  if (range === -1) {
+    res
+      .status(416)
+      .set('Content-Range', 'bytes */' + size)
+      .end()
+    return
+  }
+  if (Array.isArray(range) && range.length) {
+    const { start, end } = range[0]
+    res
+      .status(206)
+      .set('Content-Range', 'bytes ' + start + '-' + end + '/' + size)
+      .send(audio.subarray(start, end + 1))
+    return
+  }
+  res.send(audio)
+})
 app.get(['/image/:id', '/icon/:id'], async (req, res) => {
   const id = Number(req.params.id)
   try {
     const icon = req.path.startsWith('/icon')
+    const stored =
+      !icon &&
+      one<{ mime: string; image: Uint8Array }>('select mime,image from offline_images where story=?', id)
+    if (stored) {
+      res.type(stored.mime).send(Buffer.from(stored.image))
+      return
+    }
     const s = icon ? source(id) : undefined
     const url = icon ? (s ? new URL('/favicon.ico', s.site).href : '') : story(id)?.image
     if (!url) throw Error()
@@ -127,6 +193,8 @@ async function tick() {
   try {
     await refresh()
     await work()
+    await prepareMorning().catch((e) => console.warn('Edition:', e.message))
+    await nextVideo().catch((e) => console.warn('Media:', e.message))
   } catch (e) {
     console.error(String(e))
   } finally {
@@ -138,6 +206,9 @@ app.listen(port, '127.0.0.1', () => {
   prune()
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {
+    const upkeep = () => void maintain().catch((e) => console.warn('Maintenance:', e.message))
+    upkeep()
+    setInterval(upkeep, 3600000).unref()
     const checkVisits = () => {
       if (!refreshStatus().running && one("select 1 from firefox where profile<>''"))
         void syncHistory().catch(() => {})

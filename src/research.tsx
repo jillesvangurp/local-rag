@@ -51,6 +51,7 @@ export function Tldr({ id }: { id: number }) {
 }
 
 type Props = {
+  entityPage: (name: string) => void
   item: Card
   article?: Article
   lib: Library
@@ -63,6 +64,7 @@ type Props = {
   filterBy: (tag: string, exclude: boolean) => void
 }
 export function Research({
+  entityPage,
   item,
   article,
   lib,
@@ -141,6 +143,9 @@ export function Research({
         >
           Wikipedia <ArrowUpRight />
         </a>
+        <button className="tracking" onClick={() => entityPage(name)}>
+          Explore
+        </button>
         {person && track(name)}
       </div>
     )

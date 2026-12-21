@@ -15,7 +15,7 @@ if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
     sleep 1
   done
 fi
-for model in "${EMBED_MODEL:-all-minilm}" "${QWEN_MODEL:-qwen3:4b}"; do
+for model in "${EMBED_MODEL:-qwen3-embedding:0.6b}" "${QWEN_MODEL:-qwen3:4b}"; do
   if ! ollama show "$model" >/dev/null 2>&1; then ollama pull "$model"; fi
 done
 if [[ "${1:-}" == run ]]; then

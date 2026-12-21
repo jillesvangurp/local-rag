@@ -1,3 +1,6 @@
+import { Offline, syncOffline } from './offline.tsx'
+import { DeskPage, pages, ExtraFilters, DiscoverMore, type Nav, type Place } from './desk.tsx'
+import { ArticleExtras, Player, clock } from './article.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -34,6 +37,7 @@ import {
   Globe2,
   ScrollText,
   PenLine,
+  Headphones,
   MessagesSquare,
   Clapperboard,
   BookOpen,
@@ -75,7 +79,7 @@ const nav = [
   ['history', 'History', History],
   ['skipped', 'Skipped', SkipForward],
 ] as const
-const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard]
+const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard, Headphones]
 const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 type Suggestion = { name: string; url: string; via: string; independent?: boolean }
 function Photo({ s }: { s: Card }) {
@@ -105,6 +109,12 @@ function Byline({ s }: { s: Card }) {
   )
 }
 function App() {
+  const [offline, disconnected] = useState(false)
+  const [place, locate] = useState<Place | undefined>(() =>
+    location.hash.startsWith('#clip=') ? { page: pages[4][0] } : undefined,
+  )
+  const [endless, loop] = useState(false)
+  const tail = useRef<HTMLDivElement>(null)
   const [lib, library] = useState<Library>()
   const [filter, apply] = useState<Filter>({
     view: 'home',
@@ -135,13 +145,15 @@ function App() {
   const restore = useRef(false)
   const selected = lib?.sources.find((s) => s.id === filter.source)
   const home = filter.view === 'home' && !filter.topic && !filter.source && !filter.query
-  const title = filter.query
-    ? 'Search results'
-    : filter.topic ||
-      selected?.name ||
-      filter.shelf ||
-      nav.find(([v]) => v === filter.view)?.[1] ||
-      'Stories'
+  const title =
+    place?.page ||
+    (filter.query
+      ? 'Search results'
+      : filter.topic ||
+        selected?.name ||
+        filter.shelf ||
+        nav.find(([v]) => v === filter.view)?.[1] ||
+        'Stories')
   const index = page.stories.findIndex((s) => s.id === current?.id)
   const update = () => reload((r) => r + 1)
   function reset() {
@@ -149,7 +161,37 @@ function App() {
     focusStory(undefined)
     warn('')
   }
+  function visit(p: Place) {
+    reset()
+    locate(p)
+    toggle(false)
+    modal('')
+    window.scrollTo(0, 0)
+  }
+  const navigation: Nav = {
+    visit,
+    go,
+    open,
+    update: (item) => {
+      if (item) focusStory((prev) => (prev?.id === item.id ? item : prev))
+      update()
+    },
+    follow: (url) => popup('follow', url),
+  }
+  useEffect(() => {
+    if (!endless || place || current || loading || more || !page.more || !tail.current) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void loadMore()
+      },
+      { rootMargin: '500px' },
+    )
+    observer.observe(tail.current)
+    return () => observer.disconnect()
+  }, [endless, place, current, loading, more, page])
   function go(f: Filter) {
+    locate(undefined)
+    if (location.hash.startsWith('#clip=')) history.replaceState(null, '', location.pathname)
     restore.current = false
     reset()
     const minimum = f.minPriority ?? filter.minPriority ?? 1
@@ -198,7 +240,12 @@ function App() {
           suggest(d)
         }
       })
-      .catch((e) => warn(e.message))
+      .catch((e) => {
+        if (active) {
+          if (e instanceof TypeError && !lib) disconnected(true)
+          else warn(e.message)
+        }
+      })
       .finally(() => {
         if (active) busy(false)
       })
@@ -243,6 +290,16 @@ function App() {
         e.preventDefault()
         searchRef.current?.focus()
       }
+      if (e.key === '?') popup('keys')
+      if (place) return
+      if (current && e.key === 'x') {
+        const next = page.stories[index + 1]
+        void act(current, 'skip', true).then(() => (next ? open(next.id) : back()))
+        return
+      }
+      if (current && e.key === 'u') void act(current, 'unread')
+      if (current && e.key === 'l') void act(current, 'like', true)
+      if (current && e.key === 'o') window.open(current.url, '_blank', 'noopener,noreferrer')
       if (e.key === 'j' && page.stories[index + 1]) open(page.stories[index + 1].id)
       if (e.key === 'k' && index > 0) open(page.stories[index - 1].id)
       if (e.key === 's' && current) void act(current, current.saved ? 'unsave' : 'save')
@@ -481,6 +538,14 @@ function App() {
                   <span className="tag">{s.reason}</span>
                 ) : null}
                 <span>{types[s.category]}</span>
+                {s.language !== 'und' && <span>{s.language.toUpperCase()}</span>}
+                {!!s.duration && (
+                  <span>
+                    {s.position ? 'Resume ' + clock(s.position) + ' / ' : ''}
+                    {clock(s.duration)}
+                  </span>
+                )}
+                {s.reports > 1 && !s.group.length && <span>{s.reports} reports</span>}
                 {s.category === 'article' && <span>· {s.minutes} min read</span>}
               </div>
             )}
@@ -505,7 +570,12 @@ function App() {
             <button
               key={key}
               className={
-                filter.view === key && !filter.shelf && !filter.source && !filter.topic && !filter.query
+                !place &&
+                filter.view === key &&
+                !filter.shelf &&
+                !filter.source &&
+                !filter.topic &&
+                !filter.query
                   ? 'active'
                   : ''
               }
@@ -515,6 +585,17 @@ function App() {
               {label}
               {key === 'quiet' && !!lib?.quiet && <small>{lib.quiet}</small>}
               {key === 'saved' && !!lib?.saved && <small>{lib.saved}</small>}
+            </button>
+          ))}
+          <div className="section">Explore</div>
+          {pages.map(([label, Icon]) => (
+            <button
+              key={label}
+              className={place?.page === label ? 'active' : ''}
+              onClick={() => visit({ page: label })}
+            >
+              <Icon />
+              {label}
             </button>
           ))}
           <div className="section">
@@ -678,7 +759,10 @@ function App() {
               </a>
             </div>
 
-            {current.media && (
+            {current.media && ['video', 'podcast'].includes(current.category) && (
+              <Player key={'player-' + current.id} item={current} />
+            )}
+            {current.media && !['video', 'podcast'].includes(current.category) && (
               <a href={current.media} target="_blank" rel="noreferrer">
                 <PlayCircle />
                 Open media
@@ -691,6 +775,7 @@ function App() {
               Tags &amp; Qwen research ↓
             </button>
             <Tldr id={current.id} key={'tldr-' + current.id} />
+            <ArticleExtras item={current} nav={navigation} key={'extras-' + current.id} />
             <Photo s={current} key={current.id} />
             {!!current.group.length && (
               <div className="inline wrap">
@@ -717,6 +802,7 @@ function App() {
           {lib && (
             <Research
               key={current.id}
+              entityPage={(name) => visit({ page: pages[2][0], name })}
               item={current}
               article={article}
               lib={lib}
@@ -736,6 +822,15 @@ function App() {
             />
           )}
         </div>
+      )
+    if (place && lib)
+      return (
+        <DeskPage
+          key={place.page + (place.name || '') + (place.id || '')}
+          place={place}
+          lib={lib}
+          nav={navigation}
+        />
       )
     const order = filter.latest
       ? 'latest'
@@ -779,6 +874,26 @@ function App() {
             </button>
           )}
         </div>
+        {filter.view === 'saved' && (
+          <div className="desk-controls">
+            <button
+              className="outline"
+              onClick={async () => {
+                try {
+                  toast('Saved for offline reading · ' + (await syncOffline()) + ' articles')
+                } catch (e) {
+                  warn(String(e))
+                }
+              }}
+            >
+              Sync offline copy
+            </button>
+            <small>Stores saved text, notes and available images in this browser.</small>
+          </div>
+        )}
+        {(selected || filter.view === 'discover') && (
+          <DiscoverMore nav={navigation} source={selected?.id} />
+        )}
         {filter.view === 'discover' && suggestions.length > 0 && (
           <div className="recommend">
             <h3>New sources to explore</h3>
@@ -929,6 +1044,16 @@ function App() {
           </div>
         </div>
         {lib && <TagFilter filter={filter} tags={lib.tags} go={go} />}
+        <div className="advanced">
+          <ExtraFilters key={JSON.stringify(filter)} filter={filter} go={go} />
+          <button
+            className={'token ' + (endless ? 'chosen' : '')}
+            aria-pressed={endless}
+            onClick={() => loop(!endless)}
+          >
+            Endless {endless ? 'on' : 'off'}
+          </button>
+        </div>
         {loading ? (
           <div className="empty">
             <LoaderCircle className="spin" />
@@ -981,6 +1106,7 @@ function App() {
         ) : (
           <div className={compact ? 'compact' : ''}>
             {page.stories.map((s, i) => storyRow(s, home && !compact && i === 0 && s.image))}
+            <div ref={tail} />
             {page.more && (
               <button className="outline load" disabled={more} onClick={loadMore}>
                 {more ? 'Loading…' : 'Load more'}
@@ -991,6 +1117,7 @@ function App() {
       </>
     )
   }
+  if (offline) return <Offline />
   return (
     <>
       {side && <div className="scrim" onClick={() => toggle(false)} />}
@@ -1020,7 +1147,7 @@ function App() {
                 <X />
               </button>
             ) : (
-              <kbd>/</kbd>
+              <kbd title="Press / to search, ? for keyboard shortcuts">/</kbd>
             )}
           </form>
           <div className="tools">
@@ -1055,6 +1182,7 @@ function App() {
           title={
             (
               {
+                keys: 'Keyboard shortcuts',
                 follow: 'Add source',
                 sources: 'Manage sources',
                 settings: 'Settings',
@@ -1065,6 +1193,25 @@ function App() {
           close={() => popup('')}
           wide={dialog === 'sources'}
         >
+          {dialog === 'keys' && (
+            <div className="desk">
+              {Object.entries({
+                '/': 'Search',
+                'j / k': 'Next / previous story',
+                x: 'Skip and advance',
+                s: 'Save or unsave',
+                u: 'Mark unread',
+                l: 'More like this',
+                o: 'Open original',
+                Escape: 'Go back',
+                '?': 'Show shortcuts',
+              }).map(([k, label]) => (
+                <p key={k}>
+                  <kbd>{k}</kbd> · {label}
+                </p>
+              ))}
+            </div>
+          )}
           {dialog === 'follow' && <Follow submit={change} url={url} />}
           {dialog === 'sources' && lib && (
             <Sources

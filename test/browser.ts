@@ -192,11 +192,41 @@ try {
     await page.getByRole('button', { name: 'Ask Qwen' }).click()
     await page.getByLabel('Message').waitFor()
     await page.keyboard.press('Escape')
+    await page.keyboard.press('/')
+    assert.ok(await page.getByLabel('Search stories').evaluate((el) => el === document.activeElement))
+    await page.getByLabel('Search stories').blur()
+    await page.keyboard.press('?')
+    await page.getByText('Keyboard shortcuts', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    for (const [section, marker] of [
+      ['Interests', 'Discovery mix'],
+      ['People & topics', 'Explore'],
+      ['Developing stories', 'Following'],
+      ['Library report', 'Export OPML'],
+    ]) {
+      await page.locator('nav button').filter({ hasText: section }).first().click()
+      await page.getByText(marker, { exact: true }).first().waitFor()
+    }
+    await page.locator('nav>button').filter({ hasText: 'Saved' }).click()
+    await rows.first().locator('h2').click()
+    await page.getByText('Annotate & archive').click()
+    await page.getByLabel('Personal note').fill('Offline test')
+    await page.getByText('Save note', { exact: true }).click()
+    await page.getByText('Note saved in archive').waitFor()
+    await page.getByText('Back to Saved').click()
+    await page.getByText('Sync offline copy').click()
+    await page.getByText(/Saved for offline reading/).waitFor()
     await page.setViewportSize({ width: 390, height: 820 })
     await page.getByTitle('Menu', { exact: true }).click()
     await page.getByText('For you', { exact: true }).first().click()
     await rows.first().waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.context().setOffline(true)
+    await page.reload()
+    await page.getByText('Saved articles').waitFor()
+    await page.locator('.desk-entry').first().click()
+    await page.getByText('Offline test').waitFor()
+    await page.getByText('A detailed article in this issue').waitFor()
     assert.deepEqual(errors, [])
     console.log('Desktop and mobile reader checks passed')
   } finally {

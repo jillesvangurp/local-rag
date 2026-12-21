@@ -1,3 +1,15 @@
+import {
+  preference,
+  organize,
+  settings,
+  estimate,
+  pass,
+  words,
+  overlap,
+  type Grades,
+  type Assignment,
+  type Assessment,
+} from './editor.ts'
 import { storyType } from './genre.ts'
 import { shelf, tagsOf, normalize } from './tags.ts'
 import {
@@ -19,6 +31,18 @@ type Item = Story & {
   publisher: Source & ReturnType<typeof classify>
   size: number
   type: string
+  a: Assignment
+  grades: Grades
+  assessment: Assessment
+  assessed: boolean
+  signal: string
+  duration: number
+  position: number
+  note: string
+  reports: number
+  affinity: number
+  muted: boolean
+  known: boolean
 }
 export const views = [
   'home',
@@ -36,6 +60,16 @@ export type Filter = {
   tags?: string[]
   excludeTags?: string[]
   shelf?: string
+  language?: string
+  since?: number
+  before?: number
+  minSeconds?: number
+  maxSeconds?: number
+  thread?: number
+  annotated?: boolean
+  minScores?: Partial<Grades>
+  maxScores?: Partial<Grades>
+  resume?: boolean
   minPriority?: number
   category?: string
   oldest?: boolean
@@ -55,7 +89,7 @@ const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const rows = all<
     Story & { size: number }
-  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,section,genre,summary,tags,overrides,entities,quality,
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,audio,fingerprint,section,genre,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
@@ -64,7 +98,7 @@ function library() {
       { ...s, assignedShelf: s.shelf, shelf: shelf(s), ...classify(s, stats.get(s.id)) },
     ]),
   )
-  const items = rows.map((s) => {
+  const base = rows.map((s) => {
     const publisher = publishers.get(s.source)!
     const tags = tagsOf(s.tags, publisher.labels, s.overrides)
     return {
@@ -72,14 +106,14 @@ function library() {
       tags: JSON.stringify(tags),
       v: vec(s),
       publisher,
-      type: storyType({ ...s, publisher }),
+      type: s.audio ? 'podcast' : storyType({ ...s, publisher }),
     }
   })
   const topics = all<Topic>('select * from topics order by name').map((t) => ({
     name: t.name,
     v: vec(t),
   }))
-  const indexed = items.filter((s) => s.v.length)
+  const indexed = base.filter((s) => s.v.length)
   const index = indexed.length
     ? new VectorFieldIndex({
         numHashTables: 6,
@@ -88,16 +122,140 @@ function library() {
       })
     : null
   for (const s of indexed) index!.insert(String(s.id), [s.v])
-  return { items, topics, publishers, index }
+  const assigned = organize(base, index, encoder)
+  const prefs = settings()
+  const signals = all<{ story: number; action: string; created: number }>(
+    "select * from signals where action not in ('less','mute') or created>? order by created desc",
+    Date.now() - day * 7,
+  )
+  const labels = new Map(signals.map((f) => [f.story, f.action]))
+  const lookup = new Map(base.map((s) => [s.id, s]))
+  const active = signals.slice(0, 200).flatMap((f) => {
+    const row = lookup.get(f.story)
+    return row ? [{ ...f, row }] : []
+  })
+  const grades = new Map(
+    all<{ story: number; value: string }>(
+      "select story,value from analysis_cache where kind='rubric'",
+    ).map((a) => [a.story, JSON.parse(a.value) as Assessment]),
+  )
+  const media = new Map(
+    all<{ story: number; duration: number; position: number }>(
+      'select story,duration,position from media_index',
+    ).map((m) => [m.story, m]),
+  )
+  const notes = new Map(
+    all<{ story: number; note: string }>('select story,note from annotations').map((n) => [
+      n.story,
+      n.note,
+    ]),
+  )
+  const counts = new Map<number, number>()
+  const read = new Map<number, typeof base>()
+  const history = base
+    .filter((s) => s.seen || s.visited || labels.get(s.id) === 'known')
+    .sort((a, b) => (b.seen || b.published) - (a.seen || a.published))
+  for (const s of base)
+    if (s.publisher.active) {
+      const t = assigned.get(s.id)!.thread
+      counts.set(t, (counts.get(t) || 0) + 1)
+      if (s.seen || s.visited || labels.get(s.id) === 'known') {
+        const list = read.get(t) || []
+        list.push(s)
+        read.set(t, list)
+      }
+    }
+  const inferred = new Map<string, number>()
+  for (const s of base) {
+    const action = labels.get(s.id)
+    if (!s.seen && !s.visited && !s.vote && !s.saved && !action) continue
+    for (const tag of JSON.parse(s.tags))
+      inferred.set(
+        tag,
+        (inferred.get(tag) || 0) +
+          s.vote * 3 +
+          Number(s.saved) * 2 +
+          (action === 'dissent' || action === 'poor'
+            ? 2
+            : action === 'less' || action === 'bait'
+              ? -2
+              : 0) +
+          (s.seen ? 1 : s.visited ? 0.2 : 0),
+      )
+  }
+  const interested = Object.entries(prefs.weights).filter(([, n]) => n !== 0)
+  const recent = history.slice(0, 12)
+  const items: Item[] = base.map((s) => {
+    const a = assigned.get(s.id)!
+    const assessment = grades.get(s.id) || estimate(s)
+    const { why, ...values } = assessment
+    const same = read.get(a.thread) || []
+    let novelty = 1,
+      known = false
+    for (const r of same) {
+      if (r.id === s.id) continue
+      const diff =
+        r.url === s.url ? 0 : 1 - Math.max(overlap(words(s.title), words(r.title)), similarity(s.v, r.v))
+      const figures = (text: string) => text.match(/\d+(?:[.,]\d+)?%?/g)?.join('|') || ''
+      const update = s.published > r.published && figures(s.title) !== figures(r.title)
+      if (!update && (diff < 0.12 || (a.redundant && r.published <= s.published))) known = true
+      novelty = Math.min(novelty, diff * 1.65)
+    }
+    for (const r of recent)
+      if (r.id !== s.id && r.v.length && s.v.length)
+        novelty = Math.min(novelty, 1 - Math.max(0, similarity(s.v, r.v) - 0.38) * 1.45)
+    let affinity = 0,
+      muted = a.state === 'mute'
+    const topicText = (s.title + ' ' + s.tags + ' ' + s.entities + ' ' + s.excerpt).toLowerCase()
+    for (const tag of JSON.parse(s.tags))
+      if (!(tag in prefs.weights))
+        affinity += Math.max(-2, Math.min(2, Math.round((inferred.get(tag) || 0) / 2))) * 0.14
+    for (const [term, n] of interested) if (topicText.includes(term.toLowerCase())) affinity += n * 0.45
+    for (const f of active) {
+      const sameTopic =
+        assigned.get(f.story)?.thread === a.thread ||
+        similarity(s.v, f.row.v) > 0.68 ||
+        overlap(words(s.title), words(f.row.title)) > 0.52
+      if (f.action === 'poor') {
+        if (s.source === f.row.source) affinity -= 0.45
+        else if (sameTopic) affinity += 0.3
+      }
+      if (f.action === 'bait' && (s.source === f.row.source || assessment.sensationalism >= 70))
+        affinity -= 0.5
+      if (sameTopic && f.action === 'dissent') affinity += 0.45
+      if (sameTopic && f.action === 'less') affinity -= 0.95
+      if (sameTopic && f.action === 'mute') muted = true
+      if (sameTopic && f.action === 'known' && similarity(s.v, f.row.v) > 0.82) known = true
+    }
+    const m = media.get(s.id)
+    return {
+      ...s,
+      a,
+      assessment,
+      assessed: grades.has(s.id),
+      grades: { ...values, novelty: Math.max(0, Math.round(novelty * 100)) },
+      signal: labels.get(s.id) || '',
+      duration: m?.duration || 0,
+      position: m?.position || 0,
+      note: notes.get(s.id) || '',
+      reports: counts.get(a.thread) || 1,
+      affinity: Math.min(1, Math.max(-2, affinity)),
+      muted,
+      known,
+    }
+  })
+  return { items, topics, publishers, index, prefs }
 }
 let cache: ReturnType<typeof library> | undefined
 let revision = ''
-function current() {
-  const signature =
-    JSON.stringify(one('select total_changes() as n')) + JSON.stringify(one('pragma data_version'))
-  if (!cache || signature !== revision) {
+export function current() {
+  const signature = () =>
+    JSON.stringify(one('select total_changes() as n')) +
+    JSON.stringify(one('pragma data_version')) +
+    Math.floor(Date.now() / 60000)
+  if (!cache || signature() !== revision) {
     cache = library()
-    revision = signature
+    revision = signature()
   }
   return cache
 }
@@ -105,14 +263,15 @@ function match(s: Item, t: { name: string; v: number[] }) {
   return (
     (s.title + ' ' + s.tags + ' ' + s.entities + ' ' + s.excerpt)
       .toLowerCase()
-      .includes(t.name.toLowerCase()) || similarity(s.v, t.v) >= 0.38
+      .includes(t.name.toLowerCase()) ||
+    similarity(s.v, t.v) >= (encoder.startsWith('qwen') ? 0.56 : 0.38)
   )
 }
-export const categories = ['auto', 'news', 'opinion', 'social', 'article', 'video'] as const
-function done(s: Item) {
+export const categories = ['auto', 'news', 'opinion', 'social', 'article', 'video', 'podcast'] as const
+export function done(s: Item) {
   return s.seen || s.visited || s.skipped
 }
-function expired(s: Item) {
+export function expired(s: Item) {
   if (
     s.publisher.priority === 5 ||
     s.saved ||
@@ -133,12 +292,24 @@ function expired(s: Item) {
     social: 2,
     article: brief ? 4 : 90,
     video: 90,
+    podcast: 90,
   }
   return Date.now() - s.published > day * days[s.type]
 }
-function card(s: Item, reason = '', group: number[] = []) {
+export function card(s: Item, reason = '', group: number[] = []) {
   return {
     id: s.id,
+    thread: s.a.thread,
+    reports: s.reports,
+    state: s.a.state,
+    language: s.a.language,
+    grades: s.grades,
+    assessed: s.assessed,
+    why: s.assessment.why,
+    signal: s.signal,
+    duration: s.duration,
+    position: s.position,
+    note: s.note,
     source: s.source,
     name: s.publisher.name,
     priority: s.publisher.priority,
@@ -220,7 +391,7 @@ async function search(query: string, items: Item[]) {
       id: String(s.id),
       fields: {
         headline: [s.title],
-        content: [[s.publisher.name, s.tags, s.entities, s.summary, s.excerpt].join(' ')],
+        content: [[s.publisher.name, s.tags, s.entities, s.note, s.summary, s.excerpt].join(' ')],
       },
     })
   const hits = await text.search(
@@ -278,7 +449,7 @@ export function related(id: number) {
     .map(({ s }) => card(s, s.source !== item.source ? 'Another source' : 'Related'))
 }
 export async function browse(f: Filter = {}) {
-  const { items, topics } = current()
+  const { items, topics, prefs } = current()
   const { view = 'home', limit = 30, offset = 0 } = f
   const feedback = items
     .filter((s) => s.vote)
@@ -292,6 +463,37 @@ export async function browse(f: Filter = {}) {
   const positive = f.tags?.map(normalize) || []
   const negative = f.excludeTags?.map(normalize) || []
   const pool = items.filter((s) => {
+    if (f.thread && s.a.thread !== f.thread) return false
+    if (f.language && s.a.language !== f.language) return false
+    if (f.annotated && !s.note) return false
+    if ((f.since && s.published < f.since) || (f.before && s.published >= f.before)) return false
+    if (
+      (f.minSeconds && s.duration < f.minSeconds) ||
+      (f.maxSeconds && (!s.duration || s.duration > f.maxSeconds))
+    )
+      return false
+    if (f.resume && (!s.position || (s.duration && s.position >= s.duration - 5))) return false
+    for (const [field, value] of Object.entries(f.minScores || {}))
+      if (s.grades[field as keyof Grades] < value) return false
+    for (const [field, value] of Object.entries(f.maxScores || {}))
+      if (s.grades[field as keyof Grades] > value) return false
+    if (
+      !f.source &&
+      !f.query &&
+      ['home', 'discover'].includes(view) &&
+      s.publisher.priority !== 5 &&
+      !s.saved
+    ) {
+      if (s.muted || s.known || s.signal === 'known' || s.published <= s.a.checkpoint) return false
+      for (const r of prefs.rules)
+        if (
+          (r.scope === 'global' ||
+            (r.scope === 'source' && String(s.source) === r.name) ||
+            (r.scope === 'topic' && match(s, { name: r.name, v: [] }))) &&
+          !pass(s.grades, r)
+        )
+          return false
+    }
     if (f.shelf && f.shelf !== s.publisher.shelf) return false
     if (positive.length || negative.length) {
       const tags: string[] = JSON.parse(s.tags)
@@ -302,9 +504,10 @@ export async function browse(f: Filter = {}) {
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && s.type !== f.category) return false
     if (view === 'skipped' && !s.skipped) return false
-    if (view === 'queue' && (done(s) || expired(s))) return false
+    if (view === 'queue' && !f.resume && (done(s) || expired(s))) return false
     if (
       !f.query &&
+      !f.resume &&
       !f.source &&
       ['home', 'discover', 'quiet', 'media'].includes(view) &&
       (done(s) || expired(s))
@@ -321,6 +524,7 @@ export async function browse(f: Filter = {}) {
     if (
       ['home', 'discover'].includes(view) &&
       !f.query &&
+      !f.resume &&
       !f.source &&
       !f.topic &&
       s.vote < 0 &&
@@ -337,13 +541,31 @@ export async function browse(f: Filter = {}) {
       const interest = topics.find((t) => match(s, t))
       const affinity = feedback.reduce(
         (sum, b) =>
-          sum + b.vote * ((b.source === s.source ? 0.04 : 0) + Math.max(0, similarity(b.v, s.v) - 0.25)),
+          sum +
+          b.vote *
+            ((b.source === s.source ? 0.04 : 0) +
+              Math.max(0, similarity(b.v, s.v) - (encoder.startsWith('qwen') ? 0.44 : 0.25))),
         0,
       )
       const fresh = 1 / (1 + (Date.now() - s.published) / day)
       const novelty =
         view !== 'discover' ? 0 : 1 - Math.max(0, ...recent.map((b) => similarity(b.v, s.v)))
-      let score = fresh + s.quality * 0.68 + (s.seen ? -2 : 0)
+      const g = s.grades
+      let score =
+        fresh +
+        s.quality * 0.68 +
+        (s.seen ? -2 : 0) +
+        s.affinity +
+        (s.a.state === 'follow' ? 0.7 : 0) +
+        (g.evidence +
+          g.originality +
+          g.depth +
+          g.accuracy +
+          g.density +
+          g.novelty -
+          2 * g.promotion -
+          2 * g.sensationalism) /
+          500
       let reason =
         interest?.name ||
         (level === 5 ? 'Never miss' : affinity > 0.15 ? 'Based on your feedback' : 'Recent')
@@ -387,13 +609,17 @@ export async function browse(f: Filter = {}) {
               .slice(-120)
               .find(
                 (h) =>
+                  h.s.a.thread === row.s.a.thread ||
                   h.s.url === row.s.url ||
-                  (h.s.source !== row.s.source && similarity(h.s.v, row.s.v) > 0.69),
+                  (h.s.type !== 'video' &&
+                    row.s.type !== 'video' &&
+                    h.s.source !== row.s.source &&
+                    similarity(h.s.v, row.s.v) > (encoder.startsWith('qwen') ? 0.84 : 0.69)),
               )
       if (lead) lead.group.push(row.s.id)
       else leads.push(row)
     }
-    while (leads.length && ordered.length < offset + limit + 1) {
+    while (leads.length && (view === 'discover' || ordered.length < offset + limit + 1)) {
       let best = 0,
         high = -Infinity
       for (const [i, row] of leads.entries()) {
@@ -410,6 +636,53 @@ export async function browse(f: Filter = {}) {
       ordered.push(pick)
     }
   } else ordered.push(...ranked)
+  if (mix && view === 'discover') {
+    const contrasts = preference<{ id: number; difference: string }[]>(
+      'contrasts-' + new Date().toLocaleDateString('sv-SE'),
+      [],
+    )
+    const buckets = {
+      core: [] as typeof ordered,
+      adjacent: [] as typeof ordered,
+      challenge: [] as typeof ordered,
+      surprise: [] as typeof ordered,
+    }
+    const assigned = { core: 0, adjacent: 0, challenge: 0, surprise: 0 }
+    const keys = Object.keys(buckets) as (keyof typeof buckets)[]
+    const labels = {
+      core: 'Established interests',
+      adjacent: 'Related interests',
+      challenge: 'Another perspective',
+      surprise: 'Unfamiliar territory',
+    }
+    for (const row of ordered) {
+      const s = row.s
+      const familiar = topics.some((t) => match(s, t)) || s.affinity > 0.1 || s.publisher.priority >= 4
+      const key = contrasts.some((c) => c.id === s.id)
+        ? 'challenge'
+        : familiar
+          ? 'core'
+          : s.grades.novelty < 85
+            ? 'adjacent'
+            : 'surprise'
+      row.reason = labels[key]
+      buckets[key].push(row)
+    }
+    ordered.length = 0
+    while (true) {
+      const next = keys
+        .filter((k) => buckets[k].length && prefs.mix[k] > 0)
+        .sort(
+          (a, b) =>
+            prefs.mix[b] * (ordered.length + 1) -
+            assigned[b] * 100 -
+            (prefs.mix[a] * (ordered.length + 1) - assigned[a] * 100),
+        )[0]
+      if (!next) break
+      ordered.push(buckets[next].shift()!)
+      assigned[next]++
+    }
+  }
   return {
     stories: ordered.slice(offset, offset + limit).map((r) => card(r.s, r.reason, r.group)),
     more: ordered.length > offset + limit,

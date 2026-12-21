@@ -35,9 +35,13 @@ export function cooldown(page: Pick<Page, 'status' | 'headers'>, now = Date.now(
   return until > now ? until : now + 15 * 60000
 }
 
-const pool = new FeedPool()
+export const pool = new FeedPool()
 export class DeferredRequest extends Error {}
-export type RequestPolicy = { mastodon?: boolean; pause?: (host: string, until: number) => void }
+export type RequestPolicy = {
+  audio?: boolean
+  mastodon?: boolean
+  pause?: (host: string, until: number) => void
+}
 
 export async function download(
   input: string,
@@ -50,7 +54,7 @@ export async function download(
   const u = new URL(url)
   const host = u.hostname.replace(/\.$/, '')
   const result = await pool.run(host, !!policy.mastodon, async () => {
-    const page = await downloadOnce(url, u, headers)
+    const page = await downloadOnce(url, u, headers, policy.audio)
     const until = cooldown(page)
     if (until) {
       pool.pause(host, until)
@@ -73,7 +77,7 @@ export async function download(
   return result
 }
 
-async function downloadOnce(url: string, u: URL, headers: Record<string, string>) {
+async function downloadOnce(url: string, u: URL, headers: Record<string, string>, audio = false) {
   const ips = await lookup(u.hostname.replace(/^\[|\]$/g, ''), { all: true, order: 'ipv4first' })
   if (!ips.length || ips.some((i) => !publicIP(i.address))) throw Error('Private or reserved address')
   // Pin a validated result for this connection, including on each redirect.
@@ -85,7 +89,7 @@ async function downloadOnce(url: string, u: URL, headers: Record<string, string>
         family: ip.family,
         lookup: (_host, _opts, cb) => cb(null, ip.address, ip.family),
         agent: false,
-        signal: AbortSignal.timeout(14000),
+        signal: AbortSignal.timeout(audio ? 180000 : 14000),
         headers: { 'User-Agent': 'Daybook/1.0 (personal feed reader)', Accept: '*/*', ...headers },
       },
       (res) => {
@@ -95,7 +99,8 @@ async function downloadOnce(url: string, u: URL, headers: Record<string, string>
         res.on('error', reject)
         res.on('data', (b: Buffer) => {
           size += b.length
-          if (size > 6000000) res.destroy(Error('Response larger than 6 MB'))
+          if (size > (audio ? 180000000 : 6000000))
+            res.destroy(Error(audio ? 'Audio larger than 180 MB' : 'Response larger than 6 MB'))
           else chunks.push(b)
         })
         res.on('end', () => resolve({ url, data: Buffer.concat(chunks), headers: res.headers, status }))

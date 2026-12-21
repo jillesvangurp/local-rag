@@ -13,16 +13,16 @@ npm run build
 npm run local
 ```
 
-Open [News Junky](http://127.0.0.1:4317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `all-minilm`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
+Open [News Junky](http://127.0.0.1:4317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `qwen3-embedding:0.6b`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
 
 ## Start reading
 
-1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. News Junky tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. Video and audio open at the publisher.
+1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. News Junky tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. You can open the original, play a YouTube embed or listen to a podcast in the reader.
 2. **All priorities** sets a minimum for the current browser. Choose 4 and up to narrow your list or 5 only for the sources you never want to miss. Change a source’s slider from a story, the source page, or Manage sources. Reset restores the estimate.
 3. **Reading queue** shows unread items oldest first. Click a source to work through it in order. Catch up skips its existing backlog, excluding saved stories. Use Start with future posts only when adding a channel you already follow.
 4. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Use All stories for the unfiltered archive. **Discover** gives more weight to stories unlike recent reads and rotates independent publications alongside sites linked by your sources. This encourages variety but cannot establish whether a story is accurate or politically balanced.
 5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
-6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back.
+6. Press `/` to search, `j` and `k` for the next and previous story, `s` to toggle a bookmark in the reader, and Escape to go back. Press `?` for all shortcuts. In a story, `x` skips and advances, `u` marks unread, `l` likes and `o` opens the original. Turn on **Endless** to load more as you scroll.
 
 ### Reading and research
 
@@ -36,6 +36,31 @@ Open [News Junky](http://127.0.0.1:4317/). The local script starts Ollama if nee
 - **Qwen TL;DR** generates a Markdown summary on demand. Research and summaries are cached by article, model and input. Qwen uses the available text or feed excerpt and may misinterpret it. A video description is not a transcript. Chat renders Markdown and makes numeric story citations clickable.
 
 The private repository, database filename, local extension helper and MCP client key retain their original names so existing installations keep working.
+
+### Daily reading
+
+- **Morning edition** offers 5, 15 and 45 minute selections. The running server prepares them after 05:00 local time. Each keeps its picks for the day until you choose **Rebuild**. A brief counts as one minute. Watch later can include a separate suggestion marked outside the budget. Sections without eligible stories stay hidden.
+- **Developing stories** groups reports using URLs, headline overlap and multilingual embedding similarity. Follow or mute a story, open its timeline, or mark it caught up. **What changed?** compares a sample of recent and earlier reports, links back to them and checks predictions against later coverage. A checkpoint affects recommendations. The chronological queue still contains individual items.
+- **People & topics** connects names found together in your collection. Explore a mention, follow a related name or look at its coverage over time. Ask for changes, counterevidence from reading history, coverage gaps or a comparison across languages. Use **Translate** on a story to translate its headline, summary or available text. Short posts are hard to identify reliably. Verify quotations, names and figures against the original.
+- **Interests** explains inferred weights and lets you override them. Tune the discovery mix, initially 60% familiar, 20% adjacent, 10% challenging and 10% unfamiliar. The mix depends on available evidence. A challenge needs an earlier read and a different publisher with a matching excerpt from each. These comparisons are model judgments. Opening an article does not imply agreement.
+- Use **Feedback** to flag a repeat, poor writing, clickbait or interesting disagreement. **Too much of this** and topic mutes last a week. Set minimum quality scores or maximum hype and promotion globally, per source or per topic. Initial estimates use feed signals. **Assess with Qwen** evaluates the available text. Headline fidelity measures agreement with the text. It cannot verify the facts.
+- **Discover** and each source page list publications linked by your sources. Scan an article for references, author links, blogrolls and conference programs. Results depend on the material in your library. Inspect the cited link before subscribing.
+
+### Media
+
+Install FFmpeg and uv, then run `npm run media:setup` from the repository. This installs yt-dlp and faster-whisper in `data/media-env` and downloads the Whisper base model to `data/whisper`. Restart the reader if needed. The setup is optional for text feeds.
+
+Public YouTube metadata is fetched gradually. Load captions on demand when the publisher makes them accessible. **Worth watching?** uses time-coded captions or chapter titles to suggest a segment, summarize sections and label likely introductions, promotions and sponsorships. Clicking Play loads YouTube's embedded player. Public caption requests use no browser cookies. Restrictions or rate limits can prevent access.
+
+Podcast RSS enclosures play through the local server. **Transcribe locally** downloads audio and runs FFmpeg and Whisper on CPU. The download limit is 180 MB. At most the first four hours are decoded. Audio files expire after seven days. The transcript remains with the story. Use **In progress** for playback positions recorded in the reader. External playback does not sync. You can set a YouTube position manually.
+
+### Library maintenance
+
+**Library report** shows failures, overlapping feeds, changes in engagement and estimated reading time by source. Time counts while a story is visible. The 7, 30 and 90 day views use retained items, so a new installation has limited history. Preview backlog skips by age, priority and group before applying. Export subscriptions as OPML. Drag **Save to News Junky** to Firefox's bookmarks toolbar to send a page URL to the local reader for review. Choose Save article or Find feed there.
+
+Adding a note saves the story. Search **Saved** by keywords or semantic similarity and filter for notes. **Sync offline copy** caches the app, saved text, notes and available lead images in the current browser. Visit the same local URL while offline. Sync again after edits or removals. Clear site data to erase the browser copy. Streaming media needs a connection.
+
+The running server keeps seven daily SQLite snapshots in `data/backups` and two weeks of editions. Backups contain personal reading data. To restore, stop the server, move the current SQLite file and its adjacent WAL and SHM files aside together, then copy a verified snapshot to the configured database path. Keep a separate backup for disk failures.
 
 ### Refresh sources
 
@@ -100,6 +125,12 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 
 | Tools | Purpose |
 | --- | --- |
+| `edition`, `rebuild_edition`, `catchup` | Read a timed selection or catch up on the last few days. |
+| `threads`, `timeline`, `developments`, `thread_action` | Inspect reports, compare coverage and manage checkpoints. |
+| `entity`, `research`, `translate`, `original`, `references`, `scan_links` | Explore connected names, citations, reporting gaps and perspectives. |
+| `profile`, `preferences`, `signal`, `assess` | Inspect and edit interests, thresholds and article feedback. |
+| `media`, `progress`, `worth` | Load chapters or transcripts, resume playback and find highlights. |
+| `source_health`, `backlog`, `clip`, `annotate`, `preview_feed` | Audit sources, preview skips, archive and discover feeds. |
 | `library`, `browse` | List sources and topics, filter by class, reading state, `shelf`, `tags` or `excludeTags`, and search. Use offset and limit to page. |
 | `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for Qwen research. |
 | `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add` or `remove`. |
@@ -134,6 +165,8 @@ npm run build
 npx playwright install chromium
 npm run test:browser
 ```
+
+With Ollama running and both models installed, `npm run compare:models` checks six English headlines against Dutch and German equivalents. On this small fixture Qwen found the correct English headline for 12 of 12 queries and all-minilm for 10 of 12. This is a regression sample, not a general accuracy estimate.
 
 Tests use temporary databases. The browser test can use an existing Chromium executable via `CHROMIUM`. To test the API manually without scheduled refresh or AI work, set `READER_NO_WORKERS=1`.
 

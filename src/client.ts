@@ -28,6 +28,7 @@ export const types: Record<string, string> = {
   social: 'Social posts',
   article: 'Articles',
   video: 'Videos',
+  podcast: 'Podcasts',
 }
 export const priorityNames = [
   'Automatic',

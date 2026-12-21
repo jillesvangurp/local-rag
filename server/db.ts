@@ -1,3 +1,4 @@
+import { deskSchema } from './schema.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -47,6 +48,7 @@ for (const [table, fields] of Object.entries({
     "basis TEXT DEFAULT ''",
   ],
   stories: [
+    'audio INTEGER DEFAULT 0',
     "section TEXT DEFAULT ''",
     "genre TEXT DEFAULT ''",
     "genre_version TEXT DEFAULT ''",
@@ -68,6 +70,7 @@ db.function('youtube_short', { deterministic: true }, (url, title, excerpt) =>
 )
 db.exec(`create temp view readable as select * from stories
   where case when url like '%youtu%' then not youtube_short(url,title,excerpt) else 1 end`)
+db.exec(deskSchema)
 export const all = <T>(q: string, ...args: SQLInputValue[]) => db.prepare(q).all(...args) as T[]
 export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
@@ -98,7 +101,8 @@ export type Source = {
   failures: number
   active: number
 }
-export type Story = Entry & {
+export type Story = Omit<Entry, 'audio'> & {
+  audio: number
   genre: string
   overrides: string
   visited: number
@@ -145,7 +149,23 @@ export function ingest(id: number, entries: Entry[]) {
       e.url,
     )
     if (old) {
-      if (old.fingerprint !== fingerprint)
+      if (e.audio !== undefined)
+        run(
+          'update stories set audio=? where id=? and audio<>?',
+          Number(e.audio),
+          old.id,
+          Number(e.audio),
+        )
+      if (e.seconds)
+        run(
+          'insert into media_index(story,duration) values(?,?) on conflict(story) do update set duration=excluded.duration where duration<>excluded.duration',
+          old.id,
+          e.seconds,
+        )
+      if (old.fingerprint !== fingerprint) {
+        run('delete from analysis_cache where story=?', old.id)
+        run('delete from source_links where story=?', old.id)
+        run('delete from offline_images where story=?', old.id)
         run(
           `update stories set title=?,excerpt=?,image=?,media=?,section=?,genre='',genre_version='',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
           e.title,
@@ -156,12 +176,12 @@ export function ingest(id: number, entries: Entry[]) {
           fingerprint,
           old.id,
         )
-      else if (e.section !== undefined)
+      } else if (e.section !== undefined)
         run('update stories set section=? where id=? and section<>?', e.section, old.id, e.section)
       continue
     }
-    run(
-      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped) values(?,?,?,?,?,?,?,?,?,?,?)`,
+    const inserted = run(
+      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped,audio) values(?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       e.title,
       e.url,
@@ -173,7 +193,10 @@ export function ingest(id: number, entries: Entry[]) {
       now,
       fingerprint,
       e.published <= cutoff ? now : 0,
+      Number(!!e.audio),
     )
+    if (e.seconds)
+      run('insert into media_index(story,duration) values(?,?)', inserted.lastInsertRowid, e.seconds)
     added++
   }
   return added
@@ -299,7 +322,9 @@ export async function refresh(
   force = false,
   report?: (checked: number, total: number, added: number, deferred: number) => void,
 ) {
-  const pending = sources().filter((s) => (!id || id === s.id) && (force || s.due <= Date.now()))
+  const pending = sources().filter(
+    (s) => s.kind !== 'Clip' && (!id || id === s.id) && (force || s.due <= Date.now()),
+  )
   const total = pending.length
   const deferred = new Set<number>()
   let checked = 0

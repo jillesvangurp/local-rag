@@ -5,7 +5,7 @@ import { all, run, story, day, sources, type Story } from './db.ts'
 import { extract } from './feeds.ts'
 
 export const model = process.env.QWEN_MODEL || 'qwen3:4b'
-export const encoder = process.env.EMBED_MODEL || 'all-minilm'
+export const encoder = process.env.EMBED_MODEL || 'qwen3-embedding:0.6b'
 const ollama = 'http://127.0.0.1:11434/api/'
 async function local(path: string, data: object, ms = 90000) {
   const res = await fetch(ollama + path, {
@@ -63,7 +63,7 @@ export async function embedBatch() {
     )
   const batch = all<Story>(
     `select id,title,excerpt,fingerprint from readable where (vector is null or encoder!=?)
- and ((source in (select id from sources where active=1) and skipped=0 and visited=0) or saved=1) order by published desc limit 24`,
+ and ((source in (select id from sources where active=1) ) or saved=1) order by published desc limit 24`,
     encoder,
   )
   if (!batch.length) return 0
@@ -83,7 +83,7 @@ export async function embedBatch() {
 const extracting = new Map<number, Promise<void>>()
 async function loadBody(s: Story) {
   try {
-    const { body, image, links } = await extract(s.url)
+    const { body, image, links, citations } = await extract(s.url)
     run(
       `update stories set body=?,links=?,image=coalesce(nullif(?,''),image),extracted=? where id=? and fingerprint=?`,
       body,
@@ -93,6 +93,9 @@ async function loadBody(s: Story) {
       s.id,
       s.fingerprint,
     )
+    if (story(s.id)?.fingerprint === s.fingerprint)
+      for (const l of citations)
+        run('insert or replace into source_links values(?,?,?,?)', s.id, l.url, l.label, l.kind)
   } catch {
     run('update stories set extracted=? where id=? and fingerprint=?', -Date.now(), s.id, s.fingerprint)
   }
