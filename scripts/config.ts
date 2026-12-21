@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url'
+import { readerPort } from '../server/port.ts'
+
 const bridge = fileURLToPath(new URL('../server/stdio.ts', import.meta.url))
 console.log(
   JSON.stringify(
@@ -7,7 +9,7 @@ console.log(
         daybook: {
           command: process.execPath,
           args: [bridge],
-          env: { PORT: process.env.PORT || '4317' },
+          env: { PORT: readerPort },
         },
       },
     },

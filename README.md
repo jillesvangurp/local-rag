@@ -35,7 +35,9 @@ npm run build
 npm run local
 ```
 
-Open [News Agent](http://127.0.0.1:4317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `qwen3-embedding:0.6b`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
+Open [News Agent](http://127.0.0.1:5317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. The default models are `qwen3:4b` and `qwen3-embedding:0.6b`. Set `QWEN_MODEL` or `EMBED_MODEL` to use other local models. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
+
+To use a different port, set `PORT` when starting News Agent and when generating the MCP configuration. The optional Firefox add-on only connects to the default address.
 
 ## Start reading
 
@@ -68,7 +70,7 @@ News Agent keeps the existing database filename, Firefox helper path and MCP cli
 
 ### News Map
 
-Open [News Map](http://127.0.0.1:4317/#news-map) to explore the last seven days of reporting. Jump to a followed area, pan to update the headline list or select a cluster to see its stories. Search by headline, publisher, tag or place. Use the timeline to move a 24-hour window through the week or play it in six-hour steps. Times refer to publication.
+Open [News Map](http://127.0.0.1:5317/#news-map) to explore the last seven days of reporting. Jump to a followed area, pan to update the headline list or select a cluster to see its stories. Search by headline, publisher, tag or place. Use the timeline to move a 24-hour window through the week or play it in six-hour steps. Times refer to publication.
 
 - **Events** uses coordinates supplied by feeds, then Qwen’s estimate of where the event happened. For headlines awaiting classification the reader can also recognize a dateline or a place phrase.
 - **Affected places** shows where Qwen thinks people are directly affected. A report can appear in several places and counts once within a cluster.
@@ -151,11 +153,11 @@ The server checks on startup and every 15 minutes while running. **Check now** r
 
 A visit can be a quick look. It does not prove a video was watched or an article finished. Mark a story unread to exempt it from future checks. **Turn off** forgets the folder permission and preserves existing matches. **Turn off & clear matches** also removes the Firefox flags.
 
-For a one-off check without profile access, open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:4317/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs on page load. While a profile is selected the server sends it no candidates. Remove the add-on or restart Firefox to stop it.
+For a one-off check without profile access, open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:5317/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs on page load. While a profile is selected the server sends it no candidates. Remove the add-on or restart Firefox to stop it.
 
 ## Connect an assistant
 
-The browser, built-in Qwen chat and MCP clients share one local SQLite library. Keep News Agent running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:4317/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
+The browser, built-in Qwen chat and MCP clients share one local SQLite library. Keep News Agent running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:5317/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
 
 ```sh
 npm run --silent mcp:config
@@ -186,7 +188,7 @@ The browser uses `POST /api/tool/<name>` with the same JSON arguments. For examp
 ```sh
 curl -sS -H 'Content-Type: application/json' \
   -d '{"view":"queue","category":"video","limit":5}' \
-  http://127.0.0.1:4317/api/tool/browse
+  http://127.0.0.1:5317/api/tool/browse
 ```
 
 An empty queue returns `{"stories":[],"more":false}`.

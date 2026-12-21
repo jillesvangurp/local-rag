@@ -12,8 +12,9 @@ import { prune, refresh, story, source, all, run, one } from './db.ts'
 import { historySettings, syncHistory } from './history.ts'
 import { download } from './net.ts'
 import { fileURLToPath } from 'node:url'
+import { readerPort } from './port.ts'
 
-const port = Number(process.env.PORT || 4317)
+const port = Number(readerPort)
 const app = express()
 app.disable('x-powered-by')
 app.use((req, res, next) => {
