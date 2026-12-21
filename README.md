@@ -26,9 +26,13 @@ Open [Daybook](http://127.0.0.1:4317/). The local script starts Ollama if needed
 
 ### Refresh sources
 
-**Refresh all** checks every active subscription immediately, including sources scheduled for later. The progress panel shows how many feeds have responded, new stories and any failed sources. Close it to keep reading and click the counter in the header to reopen it. The job continues across page reloads. Other tabs and full refresh requests from MCP join the same job. After fetching, Daybook checks Firefox visits if enabled and indexes pending stories when the embedding model is available. Qwen summaries continue in the background.
+**Refresh all** queues every active subscription, including sources scheduled for later. The progress panel shows how many subscriptions have been processed, new stories, failed sources and deferred checks. Close it to keep reading and click the counter in the header to reopen it. The job continues across page reloads. Other tabs and full refresh requests from MCP join the same job. After fetching, Daybook checks Firefox visits if enabled and indexes pending stories when the embedding model is available. Qwen summaries continue in the background.
 
 **Fetch now** checks just one subscription from its page or Manage sources. Both show the last successful check in local time, including checks where the publisher reported no changes. A failure shows a separate attempt time and error. Hover over the timestamp to see when the next check is due.
+
+Daybook downloads from up to 24 different hostnames concurrently, with one request at a time per hostname. Feeds, redirects, article extraction, images and icons share this limit. Requests start at least 350 ms apart per host, extended to 1.5 seconds for Mastodon feed checks. A manual refresh reuses successful Mastodon checks for five minutes and respects the retry time after failures.
+
+HTTP 429, HTTP 503 or an exhausted rate limit pauses queued checks for that host. Daybook respects `Retry-After` and `X-RateLimit-Reset` and defaults to 15 minutes without a usable time. The pause applies to both manual and scheduled refreshes and is saved for active feeds across restarts. Deferred checks preserve the previous success time.
 
 ### Source priority
 

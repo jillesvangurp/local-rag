@@ -1,3 +1,4 @@
+import { FeedPool } from './pool.ts'
 import http from 'node:http'
 import https from 'node:https'
 import { lookup } from 'node:dns/promises'
@@ -21,19 +22,63 @@ export function publicIP(address: string) {
 }
 
 export type Page = { url: string; data: Buffer; status: number; headers: http.IncomingHttpHeaders }
+export function cooldown(page: Pick<Page, 'status' | 'headers'>, now = Date.now()) {
+  const { status, headers } = page
+  const exhausted = headers['x-ratelimit-remaining'] === '0'
+  if (status !== 429 && status !== 503 && !exhausted) return 0
+  const retry = headers['retry-after']?.trim() || ''
+  const after = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry)
+  const reset = Date.parse(String(headers['x-ratelimit-reset'] || ''))
+  const until = Math.max(
+    ...[after, reset].filter((n) => Number.isSafeInteger(n) && n <= 8640000000000000),
+  )
+  return until > now ? until : now + 15 * 60000
+}
+
+const pool = new FeedPool()
+export class DeferredRequest extends Error {}
+export type RequestPolicy = { mastodon?: boolean; pause?: (host: string, until: number) => void }
+
 export async function download(
   input: string,
   headers: Record<string, string> = {},
   redirects = 5,
+  policy: RequestPolicy = {},
 ): Promise<Page> {
   const url = web(input)
   if (!url) throw Error('Use a public HTTP or HTTPS address')
   const u = new URL(url)
+  const host = u.hostname.replace(/\.$/, '')
+  const result = await pool.run(host, !!policy.mastodon, async () => {
+    const page = await downloadOnce(url, u, headers)
+    const until = cooldown(page)
+    if (until) {
+      pool.pause(host, until)
+      policy.pause?.(host, until)
+    }
+    return page
+  })
+  if (!result) throw new DeferredRequest('Waiting to retry ' + host)
+  // Release the previous slot before queuing the next hop, even for same-host redirects.
+  if (
+    result.status >= 300 &&
+    result.status < 400 &&
+    result.status !== 304 &&
+    result.headers.location &&
+    redirects > 0
+  )
+    return download(web(result.headers.location, url), {}, redirects - 1, policy)
+  if (result.status === 304) return result
+  if (result.status !== 200) throw Error('HTTP ' + result.status + ' from ' + u.hostname)
+  return result
+}
+
+async function downloadOnce(url: string, u: URL, headers: Record<string, string>) {
   const ips = await lookup(u.hostname.replace(/^\[|\]$/g, ''), { all: true, order: 'ipv4first' })
   if (!ips.length || ips.some((i) => !publicIP(i.address))) throw Error('Private or reserved address')
   // Pin a validated result for this connection, including on each redirect.
   const ip = ips[0]
-  const result = await new Promise<Page>((resolve, reject) => {
+  return new Promise<Page>((resolve, reject) => {
     const req = (u.protocol === 'https:' ? https : http).get(
       u,
       {
@@ -58,9 +103,4 @@ export async function download(
     )
     req.on('error', reject)
   })
-  if (result.status === 304) return result
-  if (result.status >= 300 && result.status < 400 && result.headers.location && redirects > 0)
-    return download(web(result.headers.location, url), {}, redirects - 1)
-  if (result.status !== 200) throw Error('HTTP ' + result.status + ' from ' + u.hostname)
-  return result
 }

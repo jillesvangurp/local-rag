@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import https from 'node:https'
+import { cooldown } from '../server/net.ts'
 import { Readable } from 'node:stream'
 
 process.env.READER_DB = ':memory:'
@@ -57,9 +58,68 @@ test('parallel refresh adds every result and reuses ETags', async (t) => {
   assert.ok(failed.errors[0].includes('(' + source(1)?.kind + ')'))
   assert.equal(source(1)?.succeeded, success)
   assert.equal(source(2)?.checked, other)
+  assert.deepEqual(await refresh(1, true), { added: 0, errors: [], deferred: 1 })
+  assert.deepEqual(await refresh(2, true), { added: 0, errors: [], deferred: 1 })
+  const resume = source(1)!.retry_after + 1
+  t.mock.method(Date, 'now', () => resume)
   fail = false
   version++
   assert.deepEqual(await refresh(1, true), { added: 1, errors: [] })
   assert.equal(source(1)?.checked, source(1)?.succeeded)
   assert.equal(source(2)?.checked, other)
+})
+
+test('retry hints include seconds, HTTP dates and the Mastodon reset time', () => {
+  const now = Date.now()
+  const reset = new Date(now + 63000).toISOString()
+  assert.equal(cooldown({ status: 429, headers: { 'retry-after': '60' } }, now), now + 60000)
+  assert.equal(
+    cooldown(
+      { status: 200, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset } },
+      now,
+    ),
+    now + 63000,
+  )
+  const date = new Date(now + 60000).toUTCString()
+  assert.equal(cooldown({ status: 503, headers: { 'retry-after': date } }, now), Date.parse(date))
+  assert.equal(cooldown({ status: 304, headers: {} }, now), 0)
+})
+
+test('one Mastodon rate limit defers the queue on that server only', async (t) => {
+  run('update sources set active=0')
+  for (const [id, host] of [
+    [11, '2.2.2.2'],
+    [12, '2.2.2.2'],
+    [13, '3.3.3.3'],
+    [14, '4.4.4.4'],
+  ] as const)
+    run(
+      "insert into sources(id,kind,name,url,selector,checked) values(?,'Mastodon','Feed',?,'',?)",
+      id,
+      'https://' + host + '/@user' + id + '.rss',
+      id === 14 ? Date.now() : 0,
+    )
+  const requests: string[] = []
+  t.mock.method(https, 'get', (url: URL, opts: unknown, cb: (r: Readable) => void) => {
+    requests.push(url.hostname)
+    const limited = url.hostname === '2.2.2.2'
+    queueMicrotask(() =>
+      cb(
+        Object.assign(Readable.from([]), {
+          statusCode: limited ? 429 : 304,
+          headers: limited ? { 'retry-after': '3600' } : {},
+        }),
+      ),
+    )
+    return new EventEmitter()
+  })
+  const before = Date.now()
+  const result = await refresh(undefined, true)
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.deferred, 2)
+  assert.ok(source(12)!.retry_after >= before + 3600000)
+  assert.equal(source(12)!.checked, 0)
+  assert.equal((await refresh(12, true)).deferred, 1)
+  assert.equal((await refresh(13, true)).deferred, 1)
+  assert.deepEqual(requests.sort(), ['2.2.2.2', '3.3.3.3'])
 })

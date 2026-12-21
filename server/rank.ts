@@ -7,7 +7,7 @@ import {
   VectorFieldIndex,
   createSeededRandom,
 } from '@tryformation/querylight-ts'
-import { all, one, day, type Story, type Source } from './db.ts'
+import { availableAt, all, one, day, type Story, type Source } from './db.ts'
 import { classify, evidence } from './priority.ts'
 import { embedQuery, encoder } from './ai.ts'
 
@@ -159,6 +159,7 @@ export function info() {
         checked: p.checked,
         succeeded: p.succeeded,
         due: p.due,
+        available: availableAt(p),
         unread: unread.filter((s) => s.source === p.id).length,
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),

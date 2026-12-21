@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { fetchFeed, type Entry } from './feeds.ts'
-import { web } from './net.ts'
+import { web, DeferredRequest } from './net.ts'
 
 export const day = 86400000
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -35,6 +35,7 @@ for (const [table, fields] of Object.entries({
   firefox: ['bookmark TEXT'],
   sources: [
     'succeeded INTEGER DEFAULT 0',
+    'retry_after INTEGER DEFAULT 0',
     "category TEXT DEFAULT 'auto'",
     'cutoff INTEGER DEFAULT 0',
     'manual_priority INTEGER CHECK(manual_priority between 1 and 5)',
@@ -70,6 +71,7 @@ export type Source = {
   etag: string
   modified: string
   checked: number
+  retry_after: number
   succeeded: number
   due: number
   error: string
@@ -156,7 +158,7 @@ function store(id: number, f: FeedResult) {
   const volume = sample.length / Math.max(1, span)
   const added = ingest(id, f.entries)
   run(
-    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=?,failures=0,error=? where id=?',
+    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=max(retry_after,?),failures=0,error=? where id=?',
     volume,
     f.etag,
     f.modified,
@@ -211,25 +213,49 @@ export function catchUp(id: number) {
     id,
   ).changes
 }
-const jobs = new Map<number, Promise<number>>()
+const jobs = new Map<number, Promise<number | null>>()
+
+export function availableAt(s: Source) {
+  if (s.kind !== 'Mastodon') return s.retry_after
+  return Math.max(s.retry_after, s.error ? s.due : s.checked + 5 * 60000)
+}
+
+function pauseInstance(host: string, until: number) {
+  for (const s of sources()) {
+    if (new URL(s.url).hostname === host)
+      run(
+        'update sources set retry_after=max(retry_after,?),due=max(due,?) where id=?',
+        until,
+        until,
+        s.id,
+      )
+  }
+}
+
+// A null result means we reused a recent check or respected a server pause.
 async function update(s: Source) {
+  if (availableAt(s) > Date.now()) return null
   try {
     const headers: Record<string, string> = {}
     if (s.etag) headers['If-None-Match'] = s.etag
     if (s.modified) headers['If-Modified-Since'] = s.modified
-    const f = await fetchFeed(s.url, s.selector, headers, false)
+    const f = await fetchFeed(s.url, s.selector, headers, false, {
+      mastodon: s.kind === 'Mastodon',
+      pause: pauseInstance,
+    })
     if (f) return store(s.id, f)
     const now = Date.now()
     run(
-      "update sources set checked=?,succeeded=?,due=?,failures=0,error='' where id=?",
+      "update sources set checked=?,succeeded=?,due=max(retry_after,?),failures=0,error='' where id=?",
       now,
       now,
       now + (s.volume >= 8 ? 30 : 180) * 60000,
       s.id,
     )
   } catch (error) {
+    if (error instanceof DeferredRequest) return null
     run(
-      'update sources set checked=?,due=?,error=?,failures=failures+1 where id=?',
+      'update sources set checked=?,due=max(retry_after,?),error=?,failures=failures+1 where id=?',
       Date.now(),
       Date.now() + Math.min(day, 900000 * 2 ** s.failures),
       String(error).slice(0, 200),
@@ -241,15 +267,16 @@ async function update(s: Source) {
 export async function refresh(
   id?: number,
   force = false,
-  report?: (checked: number, total: number, added: number) => void,
+  report?: (checked: number, total: number, added: number, deferred: number) => void,
 ) {
   const pending = sources().filter((s) => (!id || id === s.id) && (force || s.due <= Date.now()))
   const total = pending.length
+  const deferred = new Set<number>()
   let checked = 0
   let added = 0
-  report?.(checked, total, added)
-  async function worker() {
-    for (let s; (s = pending.shift());) {
+  report?.(checked, total, added, 0)
+  await Promise.all(
+    pending.map(async (s) => {
       const key = s.id
       if (!jobs.has(key))
         jobs.set(
@@ -257,15 +284,16 @@ export async function refresh(
           update(s).finally(() => jobs.delete(key)),
         )
       const count = await jobs.get(key)!
-      added += count
-      report?.(++checked, total, added)
-    }
-  }
-  await Promise.all([worker(), worker(), worker()])
+      if (count === null) deferred.add(key)
+      else added += count
+      report?.(++checked, total, added, deferred.size)
+    }),
+  )
   return {
     added,
+    ...(deferred.size ? { deferred: deferred.size } : {}),
     errors: sources()
-      .filter((s) => s.error && (!id || s.id === id))
+      .filter((s) => s.error && !deferred.has(s.id) && (!id || s.id === id))
       .map((s) => s.name + ' (' + s.kind + ') · ' + s.error),
   }
 }

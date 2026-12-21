@@ -17,13 +17,26 @@ export function SourceRefresh({
   refreshing: boolean
 }) {
   const [pending, setPending] = useState(false)
+  const [now, setNow] = useState(Date.now)
+  const waiting = source.available > now
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.max(1, Math.min(86400000, source.available - Date.now())),
+    )
+    return () => clearTimeout(timer)
+  }, [source.available, waiting, now])
   const [message, setMessage] = useState('')
   async function fetchNow() {
     setPending(true)
     setMessage('')
     try {
-      const result = await tool<{ added: number; errors: string[] }>('refresh', { id: source.id })
-      if (!result.errors.length) setMessage(added(result.added))
+      const result = await tool<{ added: number; errors: string[]; deferred?: number }>('refresh', {
+        id: source.id,
+      })
+      if (result.deferred) setMessage('Check deferred')
+      else if (!result.errors.length) setMessage(added(result.added))
       reload()
     } catch {
       setMessage('Could not reach Daybook')
@@ -49,12 +62,12 @@ export function SourceRefresh({
       </span>
       <button
         className="fetch-one"
-        disabled={pending || refreshing}
+        disabled={pending || refreshing || waiting}
         onClick={fetchNow}
         aria-label={'Fetch now for ' + source.name + ' (' + source.kind + ')'}
       >
         <RefreshCw className={pending ? 'spin' : ''} />
-        {pending ? 'Fetching…' : 'Fetch now'}
+        {pending ? 'Fetching…' : waiting ? 'Available ' + stamp.format(source.available) : 'Fetch now'}
       </button>
       {message && <span role="status">{message}</span>}
       {!compact && source.error && <span className="error">{source.error}</span>}
@@ -164,11 +177,12 @@ export function RefreshAll({
           {!starting && job && (
             <>
               {running && (
-                <progress aria-label="Sources checked" max={job.total || 1} value={job.checked} />
+                <progress aria-label="Sources processed" max={job.total || 1} value={job.checked} />
               )}
               <p>
                 {job.checked} of {job.total} sources · {added(job.added)}
               </p>
+              {!!job.deferred && <p>{job.deferred} deferred · recently checked or waiting to retry</p>}
               {!!job.errors.length && (
                 <details>
                   <summary>

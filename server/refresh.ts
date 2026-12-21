@@ -10,6 +10,7 @@ function initial() {
     checked: 0,
     total: 0,
     added: 0,
+    deferred: 0,
     errors: [] as string[],
     warnings: [] as string[],
   }
@@ -32,13 +33,13 @@ export async function refreshAll() {
   const job = startRefresh()
   await task
   if (job.phase === 'Refresh interrupted') throw Error(job.phase)
-  return { added: job.added, errors: job.errors }
+  return { added: job.added, errors: job.errors, deferred: job.deferred }
 }
 
 async function runRefresh(job: RefreshStatus) {
   try {
-    const result = await refresh(undefined, true, (checked, total, added) => {
-      Object.assign(job, { checked, total, added })
+    const result = await refresh(undefined, true, (checked, total, added, deferred) => {
+      Object.assign(job, { checked, total, added, deferred })
     })
     job.errors = result.errors
     if (one("select 1 from firefox where profile<>''")) {

@@ -1,7 +1,7 @@
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
 import { XMLParser } from 'fast-xml-parser'
-import { download, web } from './net.ts'
+import { download, web, type RequestPolicy } from './net.ts'
 
 export type Entry = {
   title: string
@@ -167,8 +167,9 @@ export async function fetchFeed(
   selector = '',
   headers: Record<string, string> = {},
   discover = true,
+  policy?: RequestPolicy,
 ): Promise<(Feed & { etag: string; modified: string }) | null> {
-  const page = await download(sourceURL(input), headers)
+  const page = await download(sourceURL(input), headers, 5, policy)
   const { url, data } = page
   const meta = { etag: page.headers.etag || '', modified: page.headers['last-modified'] || '' }
   if (page.status === 304) return null
