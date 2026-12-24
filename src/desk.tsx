@@ -9,7 +9,7 @@ import {
   LoaderCircle,
   Sparkles,
 } from 'lucide-react'
-import { type Card, type Library, type Filter, tool, age } from './client.ts'
+import { type Card, type Library, type Filter, tool, age, storyAge } from './client.ts'
 import { SocialProfiles } from './profiles.tsx'
 import { RichText, groups } from './controls.tsx'
 import type * as Desk from '../server/desk.ts'
@@ -108,7 +108,7 @@ export function Entry({ item, nav, detail }: { item: Card; nav: Nav; detail?: st
   return (
     <button className="desk-entry" onClick={() => nav.open(item.id)}>
       <small>
-        {item.name} · {age(item.published)} · {item.language.toUpperCase()} {detail && ' · ' + detail}
+        {item.name} · {storyAge(item)} · {item.language.toUpperCase()} {detail && ' · ' + detail}
       </small>
       <strong>{item.title}</strong>
       {item.preview && item.preview !== item.title && <span>{item.preview.slice(0, 320)}</span>}

@@ -166,6 +166,8 @@ With an article open, **Ask AI** waits for the reader to finish loading it. It u
 
 ### Refresh sources
 
+The story list uses publication time. Hover over the date to see when the reader first fetched the story. The sync dashboard still counts arrivals. For website subscriptions with undated links, the reader checks same-host article pages in the background for publication metadata. A date without a time displays as a calendar day. **Updated** marks a last-update fallback. **Fetched** marks a missing publication date, and these items sort after dated stories in the news list.
+
 While the reader is running, it checks busy RSS and Atom feeds in **News** every 10 minutes and moderately active ones every 30 minutes. Other busy feeds get checked every 30 minutes and moderately active ones every hour. Quiet feeds get checked every three hours. The reader estimates activity from the latest 12 items. More than one item per day counts as moderate and eight or more as busy. An unchanged feed keeps its normal schedule.
 
 Set **Check every** on a source page or in **Manage sources** to override the automatic schedule. Choose 15 minutes for a busy feed or up to 30 days for a quiet one. **Auto** restores the estimated interval. Changes apply from the last check and preserve publisher cooldowns.

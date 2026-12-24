@@ -70,6 +70,7 @@ export function newsMap(minPriority = 1) {
         source: s.source,
         name: s.publisher.name,
         published: s.published,
+        publication: s.publication,
         read: !!(s.seen || s.visited),
         tags: JSON.parse(s.tags) as string[],
         event: event ? [event] : [],

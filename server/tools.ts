@@ -724,6 +724,12 @@ async function sourceAnswer(
     ? lines.join('\n') + '\n\n*Suggestions from general knowledge. I haven’t checked the feeds live.*'
     : 'I couldn’t identify another publication with confidence. Would you prefer a specific language or type of reporting?'
 }
+function storyDate(s: Pick<ReturnType<typeof details>, 'publication' | 'published'>) {
+  const date = new Date(s.published)
+  if (s.publication === 'arrival' || s.publication === 'pending') return { fetched: date.toISOString() }
+  if (s.publication === 'updated') return { updated: date.toLocaleDateString('sv-SE') }
+  return { published: s.publication === 'date' ? date.toLocaleDateString('sv-SE') : date.toISOString() }
+}
 // Keep complete reports within the prompt budget, without card metadata or partial stories.
 function briefingReports(stories: Awaited<ReturnType<typeof browse>>['stories'], current: unknown) {
   let budget = evidenceLimit(current) - 1
@@ -733,7 +739,7 @@ function briefingReports(stories: Awaited<ReturnType<typeof browse>>['stories'],
       id: s.id,
       title: s.title,
       source: s.name,
-      published: new Date(s.published).toISOString(),
+      ...storyDate(s),
       rankingReason: s.reason,
       preview: s.preview.slice(0, 350),
     }
@@ -809,7 +815,7 @@ async function searchAnswer(
       id: s.id,
       title: s.title,
       source: s.name,
-      published: new Date(s.published).toISOString(),
+      ...storyDate(s),
       preview: s.preview,
     }))
   const schema = z.object({
@@ -866,7 +872,7 @@ async function articleContext(id: number) {
     source: source(s.source)?.name,
     author: s.author,
     url: s.url,
-    published: new Date(s.published).toISOString(),
+    ...storyDate(s),
     excerptOnly: !s.body,
     text: text.length <= 12000 ? text : text.slice(0, 9000) + '\n[…]\n' + text.slice(-3000),
   }

@@ -154,7 +154,7 @@ export function parseFeed(xml: string, url: string): Feed {
       feedSummary,
       image: src ? web(unescapeXml(src), href) : '',
       media: youtube ? href : av ? web(unescapeXml(av['@url'] || av['@href']), href) : '',
-      ...timestamp(val(item.published || item.pubDate || item.updated || item['dc:date'])),
+      ...timestamp(val(item.published || item.pubDate || item['dc:date'] || item.updated)),
     })
   }
   const home = list(c.link).find((l) => !l['@rel'] || l['@rel'] === 'alternate')

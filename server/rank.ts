@@ -106,7 +106,7 @@ const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const rows = all<
     Story & { size: number }
-  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,feed_summary,published,arrived,image,gallery,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,genre_detail,read_priority,read_confidence,summary,tags,overrides,entities,quality,
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,feed_summary,published,publication,arrived,image,gallery,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,genre_detail,read_priority,read_confidence,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
@@ -376,6 +376,8 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
     ai: !s.feed_summary && !s.excerpt && !!s.summary,
     media: s.media,
     published: s.published,
+    publication: s.publication,
+    arrived: s.arrived,
     saved: !!s.saved,
     read: isRead(s),
     visited: !!s.visited,
@@ -723,7 +725,13 @@ export async function browse(f: Filter = {}) {
       const period = windows ? windows.findIndex((hours) => ageHours < hours) : 0
       // A routine update shouldn't displace a lead from the preceding window.
       const tier = mix ? buckets.indexOf(s.readPriority) : 0
-      const rank = period * 2 + tier
+      // An undated listing pulled just now isn't evidence of breaking news.
+      // Keep it browsable after dated stories, including during date lookup.
+      const undated = s.publication === 'pending' || s.publication === 'arrival'
+      const rank =
+        undated && !results && view !== 'history' && view !== 'skipped'
+          ? Number.MAX_SAFE_INTEGER
+          : period * 2 + tier
       const novelty =
         view !== 'discover' ? 0 : 1 - Math.max(0, ...recent.map((b) => similarity(b.v, s.v)))
       const g = s.grades

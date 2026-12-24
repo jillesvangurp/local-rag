@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { fetchFeed, isYouTubeShort, type Entry } from './feeds.ts'
 import { web, DeferredRequest } from './net.ts'
+import { fetchPublication, type Publication } from './publication.ts'
 
 export const day = 86400000
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -62,6 +63,7 @@ for (const [table, fields] of Object.entries({
     "basis TEXT DEFAULT ''",
   ],
   stories: [
+    "publication TEXT NOT NULL DEFAULT 'time'",
     'audio INTEGER DEFAULT 0',
     'gallery TEXT',
     'feed_links TEXT',
@@ -155,6 +157,7 @@ export type Story = Omit<Entry, 'audio' | 'feedSummary' | 'guid' | 'postLinks'> 
   id: number
   source: number
   arrived: number
+  publication: Publication['precision'] | 'pending' | 'arrival'
   body: string
   links: string
   extracted: number
@@ -187,13 +190,15 @@ export function ingest(id: number, entries: Entry[], insertOnly = false) {
       continue
     const feedLinks = e.postLinks ? JSON.stringify(e.postLinks) : null
     const fingerprint = hash(e.title + '\n' + e.excerpt)
-    const old = one<Pick<Story, 'id' | 'fingerprint'>>(
-      'select id,fingerprint from stories where source=? and url=?',
+    const old = one<Pick<Story, 'id' | 'fingerprint' | 'publication'>>(
+      'select id,fingerprint,publication from stories where source=? and url=?',
       id,
       e.url,
     )
     if (old) {
       if (insertOnly) continue
+      if (!e.undated && old.publication !== 'time')
+        run("update stories set published=?,publication='time' where id=?", e.published, old.id)
       if (feedLinks !== null || old.fingerprint !== fingerprint)
         run(
           'update stories set feed_links=? where id=? and feed_links is not ?',
@@ -251,8 +256,12 @@ export function ingest(id: number, entries: Entry[], insertOnly = false) {
         run('update stories set section=? where id=? and section<>?', e.section, old.id, e.section)
       continue
     }
+    const lookupDate =
+      e.undated &&
+      publisher?.kind === 'Website' &&
+      new URL(e.url).hostname === new URL(publisher.url).hostname
     const inserted = run(
-      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped,audio,author,sections,coordinates,feed_summary,feed_links) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `insert into stories(source,title,url,excerpt,image,media,section,published,publication,arrived,fingerprint,skipped,audio,author,sections,coordinates,feed_summary,feed_links) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       e.title,
       e.url,
@@ -260,7 +269,8 @@ export function ingest(id: number, entries: Entry[], insertOnly = false) {
       e.image,
       e.media,
       e.section || '',
-      e.published,
+      e.undated ? now : e.published,
+      lookupDate ? 'pending' : e.undated ? 'arrival' : 'time',
       now,
       fingerprint,
       e.published <= cutoff ? now : 0,
@@ -417,6 +427,43 @@ function pauseInstance(host: string, until: number) {
         until,
         s.id,
       )
+  }
+}
+
+// Keep article lookups out of feed refresh and reuse its hostname limits.
+// A later feed timestamp wins even if it arrives during the request.
+let checkingDates = false
+export async function fillPublicationDates(fetchDate = fetchPublication) {
+  if (checkingDates) return
+  checkingDates = true
+  try {
+    const rows = all<Pick<Story, 'id' | 'url' | 'arrived'>>(
+      `select s.id,s.url,s.arrived from stories s join sources p on p.id=s.source
+       where s.publication='pending' and p.active=1 and p.kind='Website' and p.retry_after<=?
+       order by s.arrived desc,s.id limit 12`,
+      Date.now(),
+    )
+    await Promise.all(
+      rows.map(async (row) => {
+        let date
+        try {
+          date = await fetchDate(row.url, { pause: pauseInstance })
+        } catch (error) {
+          if (error instanceof DeferredRequest) return
+          // Keep the first-seen time explicitly labelled if the page is unavailable.
+        }
+        run(
+          `update stories set published=?,publication=?
+           where id=? and url=? and publication='pending'`,
+          date?.published ?? row.arrived,
+          date?.precision ?? 'arrival',
+          row.id,
+          row.url,
+        )
+      }),
+    )
+  } finally {
+    checkingDates = false
   }
 }
 

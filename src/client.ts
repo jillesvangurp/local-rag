@@ -60,3 +60,11 @@ export const age = (time: number) => {
   if (minutes < 10080) return Math.floor(minutes / 1440) + 'd ago'
   return new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
+export function storyAge(s: Pick<Card, 'publication' | 'published'>) {
+  if (s.publication === 'pending' || s.publication === 'arrival') return 'Fetched ' + age(s.published)
+  if (s.publication === 'date' || s.publication === 'updated') {
+    const date = new Date(s.published).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+    return s.publication === 'updated' ? 'Updated ' + date : date
+  }
+  return age(s.published)
+}

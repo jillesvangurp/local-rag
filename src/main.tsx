@@ -67,7 +67,7 @@ import {
   tool,
   types,
   newsSections,
-  age,
+  storyAge,
 } from './client.ts'
 import { SyncControls, SourceRefresh } from './refresh.tsx'
 import {
@@ -126,6 +126,13 @@ function Photo({ s }: { s: Card }) {
 }
 const readingLabels = { lead: 'Read first', read: 'Read', skim: 'Skim', avoid: 'Low interest' }
 function Byline({ s }: { s: Card }) {
+  const published =
+    s.publication === 'pending' || s.publication === 'arrival'
+      ? 'Publication date unknown'
+      : s.publication === 'time'
+        ? 'Published ' + new Date(s.published).toLocaleString()
+        : (s.publication === 'updated' ? 'Updated ' : 'Published ') +
+          new Date(s.published).toLocaleDateString()
   return (
     <div className="by">
       <Logo id={s.source} name={s.name} kind={s.kind} />
@@ -139,7 +146,9 @@ function Byline({ s }: { s: Card }) {
         {s.priority}
       </span>
       <span>·</span>
-      <time title={new Date(s.published).toLocaleString()}>{age(s.published)}</time>
+      <time title={published + (s.arrived ? ' · Fetched ' + new Date(s.arrived).toLocaleString() : '')}>
+        {storyAge(s)}
+      </time>
       {s.visited && <span>· Firefox</span>}
       {s.skipped && <span>· Skipped</span>}
       {s.read && !s.visited && <Check aria-label="Already read" size={14} />}

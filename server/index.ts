@@ -11,7 +11,7 @@ import { learningStatus, changeLearning, learn, explain, correct, examples } fro
 import { modelSettings } from './models.ts'
 import { work, locateNewsrooms, modelsIdle } from './ai.ts'
 import { scheduledRefresh, startRefresh, refreshStatus, syncStatus } from './refresh.ts'
-import { prune, story, source, all, run, one } from './db.ts'
+import { fillPublicationDates, prune, story, source, all, run, one } from './db.ts'
 import { historySettings, syncHistory } from './history.ts'
 import { download } from './net.ts'
 import { fileURLToPath } from 'node:url'
@@ -252,6 +252,7 @@ async function tick() {
   syncing = true
   try {
     await scheduledRefresh()
+    void fillPublicationDates().catch((e) => console.warn('Publication dates', e.message))
     void work()
     await prepareMorning().catch((e) => console.warn('Edition:', e.message))
     await nextVideo().catch((e) => console.warn('Media:', e.message))

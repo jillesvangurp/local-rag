@@ -9,7 +9,7 @@ import 'leaflet/dist/leaflet.css'
 import './news-map.css'
 import type { newsMap } from '../server/news-map.ts'
 import type { Location, mapLabels } from '../server/locations.ts'
-import { tool, age, request } from './client.ts'
+import { tool, storyAge, request } from './client.ts'
 import { useLoad, Task } from './desk.tsx'
 
 type Data = ReturnType<typeof newsMap>
@@ -543,7 +543,7 @@ export default function NewsMap({
               <div key={s.id}>
                 <button className="map-report" onClick={() => open(s.id, shown)}>
                   <small>
-                    {s.name} · {age(s.published)} {s.read ? ' · Read' : ''}
+                    {s.name} · {storyAge(s)} {s.read ? ' · Read' : ''}
                   </small>
                   <strong>{s.title}</strong>
                 </button>

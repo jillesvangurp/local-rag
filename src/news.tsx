@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, MapPin, Pencil, Plus, RefreshCw, Sparkles, X } from 'lucide-react'
 import type { Area, suggestAreas } from '../server/areas.ts'
 import type { newspaper } from '../server/newspaper.ts'
-import { age, newsSections, tool, type Card, type Filter, type Library } from './client.ts'
+import { newsSections, storyAge, tool, type Card, type Filter, type Library } from './client.ts'
 import { Task, useLoad, type Nav } from './desk.tsx'
 import './news.css'
 
@@ -264,7 +264,7 @@ export function NewspaperPage({
         )}
         <strong>{s.title}</strong>
         <small>
-          {s.name} · {age(s.published)}
+          {s.name} · {storyAge(s)}
           {s.coverage && s.coverage.section !== 'local' && ' · ' + newsSections[s.coverage.section]}
         </small>
       </button>
