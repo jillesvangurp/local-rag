@@ -31,9 +31,17 @@ export async function syncOffline() {
   await cache.put('/api/offline', res)
   return data.length
 }
-export function Offline() {
+export function Offline({
+  story,
+  open,
+  back,
+}: {
+  story?: number
+  open: (id: number) => void
+  back: () => void
+}) {
   const [items, set] = useState<Article[]>([])
-  const [item, open] = useState<Article>()
+  const item = items.find((i) => i.id === story)
   useEffect(() => {
     void fetch('/api/offline')
       .then((r) => r.json())
@@ -43,14 +51,14 @@ export function Offline() {
   return (
     <div className="desk offline">
       <div className="desk-controls">
-        <b>News Agent · Offline</b>
+        <b>Local Rag · Offline</b>
         <button className="outline" onClick={() => location.reload()}>
           Reconnect
         </button>
       </div>
       {item ? (
         <>
-          <button className="token" onClick={() => open(undefined)}>
+          <button className="token" onClick={back}>
             ← Saved
           </button>
           <h1>{item.title}</h1>
@@ -63,7 +71,7 @@ export function Offline() {
         <>
           <h1>Saved articles</h1>
           {items.map((i) => (
-            <button key={i.id} className="desk-entry" onClick={() => open(i)}>
+            <button key={i.id} className="desk-entry" onClick={() => open(i.id)}>
               <small>{i.name}</small>
               <strong>{i.title}</strong>
             </button>

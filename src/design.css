@@ -1,4 +1,7 @@
 :root {
+  --blue: #167794;
+  --amber: #9f6b08;
+  --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
   --surface: #f6f7f3;
   --hover: #edf1ed;
   --tint: #eef4f0;
@@ -9,22 +12,49 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --paper: #131816;
-  --surface: #191f1c;
-  --hover: #232d28;
-  --rule: #333d36;
-  --tint: #202b25;
-  --ink: #e7eee8;
-  --soft: #abb8af;
-  --quiet: #c1cec5;
-  --green: #84d5b0;
-  --pale: #223e32;
-  --negative: #ffaf99;
+  --paper: #050907;
+  --surface: #0a110e;
+  --hover: #12241a;
+  --rule: #23332a;
+  --tint: #0d1e14;
+  --ink: #e6f4ea;
+  --soft: #98ae9f;
+  --quiet: #bfd1c5;
+  --green: #41fc88;
+  --pale: #0b311b;
+  --negative: #ff9986;
   --negative-bg: #402a25;
-  --solid: #22634d;
+  --solid: #10743e;
+  --blue: #66d8ff;
+  --amber: #ffca64;
 }
 :root[data-theme='dark'] .brand img {
-  filter: brightness(2.1) saturate(0.72);
+  filter: brightness(2.4) saturate(1.7) hue-rotate(-18deg);
+}
+:root[data-theme='dark'] .brand {
+  color: var(--green);
+}
+:root[data-theme='dark'] .brand::after {
+  content: '';
+  width: 7px;
+  height: 0.72em;
+  background: currentColor;
+  box-shadow: 0 0 10px #41fc8844;
+}
+:root[data-theme='dark'] :is(.section, .heading time, nav small, .by time, .rank) {
+  font-family: var(--mono);
+}
+:root[data-theme='dark'] nav > button.active {
+  box-shadow: inset 2px 0 var(--green);
+  border-radius: 3px;
+}
+:root[data-theme='dark'] .tools > .primary {
+  background: var(--green);
+  color: #041509;
+  border-radius: 6px;
+}
+:root[data-theme='dark'] .tools > .primary:hover {
+  background: #8fffb3;
 }
 :root[data-theme='dark'] .never {
   background: #43351b;
@@ -38,7 +68,7 @@ dialog {
   background: var(--paper);
 }
 :root[data-theme='dark'] .primary:hover {
-  background: #2c7960;
+  background: #16844b;
 }
 .brand-row {
   display: flex;
@@ -422,6 +452,31 @@ dialog {
 .tracking {
   padding: 3px 7px;
   font-size: 11.5px;
+}
+.profile-result,
+.entity a.social-profile,
+.desk a.social-profile {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+  font-size: 12px;
+}
+.entity .profile-result,
+.entity a.social-profile {
+  flex-basis: 100%;
+}
+.social-profile span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--green);
+  font-weight: 600;
+}
+.social-profile svg {
+  width: 14px;
+  height: 14px;
 }
 .idea {
   margin-top: 9px;

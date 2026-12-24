@@ -15,9 +15,19 @@ if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
     sleep 1
   done
 fi
-for model in "${EMBED_MODEL:-qwen3-embedding:0.6b}" "${QWEN_MODEL:-qwen3:4b}"; do
-  if ! ollama show "$model" >/dev/null 2>&1; then ollama pull "$model"; fi
-done
+models=$(node --input-type=module -e '
+  import { chatModel, model, encoder, decisionModel } from "./server/models.ts"
+  for (const name of new Set([encoder, model, chatModel])) console.log(name)
+  if (decisionModel) console.log(`optional=${decisionModel}`)
+')
+while IFS= read -r model; do
+  if [[ "$model" == optional=* ]]; then
+    model=${model#optional=}
+    ollama show "$model" >/dev/null 2>&1 || ollama pull "$model" || echo "Decision model unavailable. Using feed rules." >&2
+  elif ! ollama show "$model" >/dev/null 2>&1; then
+    ollama pull "$model"
+  fi
+done <<< "$models"
 if [[ "${1:-}" == run ]]; then
   if [[ ! -e dist/index.html ]]; then npm run build; fi
   node server/index.ts

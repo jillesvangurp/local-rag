@@ -1,0 +1,425 @@
+import { useState, useRef } from 'react'
+import { ChartNoAxesColumn, ChevronDown, Eye, EyeOff, RotateCcw } from 'lucide-react'
+import type { Filter, Page } from './client.ts'
+import { TagFilter } from './controls.tsx'
+import './explore.css'
+
+const hour = 3600000
+const short = (t: number, days: boolean) =>
+  new Date(t).toLocaleString(
+    undefined,
+    days ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' },
+  )
+export const stamp = (t: number) =>
+  new Date(t).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+export function Timeline({
+  values,
+  start,
+  step,
+  end,
+  selected,
+  range,
+  select,
+  unit,
+}: {
+  values: number[]
+  start: number
+  step: number
+  end: number
+  selected?: number
+  range?: Filter['publicationRange']
+  select: (i: number) => void
+  unit: string
+}) {
+  const max = Math.max(1, ...values)
+  const [hover, set] = useState<number>()
+  const binLabel = (i: number) =>
+    stamp(start + i * step) + ' – ' + stamp(Math.min(end, start + (i + 1) * step))
+  const detail = (i: number) => binLabel(i) + ' · ' + values[i].toLocaleString() + ' ' + unit
+  const days = end - start > 24 * hour
+  const active = hover ?? selected
+  return (
+    <div className="plot">
+      <div className="plot-bars" onMouseLeave={() => set(undefined)}>
+        {values.map((n, i) => (
+          <button
+            key={i}
+            className={
+              start + (i + 1) * step <= (range?.from ?? start) ||
+              start + i * step >= (range?.until ?? end)
+                ? 'outside-range'
+                : undefined
+            }
+            aria-label={detail(i)}
+            aria-pressed={i === selected}
+            disabled={!n}
+            onClick={() => select(i)}
+            onMouseEnter={() => set(i)}
+            onFocus={() => set(i)}
+            onBlur={() => set(undefined)}
+          >
+            <i style={{ height: (n / max) * 100 + '%' }} />
+          </button>
+        ))}
+      </div>
+      <div className="plot-axis">
+        {active !== undefined && values[active] !== undefined ? (
+          <b>{detail(active)}</b>
+        ) : (
+          <>
+            <span>{short(start, days)}</span>
+            <span>{short((start + end) / 2, days)}</span>
+            <span>{short(end, days)}</span>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const periods = [
+  [24, '24h'],
+  [168, '7d'],
+  [720, '30d'],
+  [0, 'All time'],
+] as const
+type Bounds = NonNullable<Filter['publicationRange']>
+function PublishedRange({
+  facets,
+  filter,
+  change,
+}: {
+  facets: NonNullable<Page['facets']>
+  filter: Filter
+  change: (filter: Filter) => void
+}) {
+  const { start, end, step } = facets
+  const [draft, setDraft] = useState<Bounds>()
+  const range = draft ?? filter.publicationRange ?? {}
+  const low = range.from ?? start
+  const high = range.until ?? end
+  const span = end - start
+  const fraction = (time: number) => (time - start) / span
+  const left = useRef<HTMLInputElement>(null)
+  const right = useRef<HTMLInputElement>(null)
+  const drag = useRef<{ side: 'from' | 'until'; offset: number }>(undefined)
+  const tick = Math.max(1, Math.min(hour * 6, Math.round(span / 288)))
+  const lower =
+    range.from === undefined && !filter.publishedHours && !filter.since ? 'Oldest' : stamp(low)
+  const upper = range.until === undefined && !filter.before ? 'Now' : stamp(high)
+  function move(side: 'from' | 'until', time: number) {
+    const next = { ...range }
+    if (side === 'from')
+      next.from = time <= start ? undefined : Math.max(start, Math.min(high - tick, time))
+    else next.until = time >= end ? undefined : Math.min(end, Math.max(low + tick, time))
+    return next
+  }
+  function commit(next: Bounds) {
+    setDraft(undefined)
+    if (next.from !== filter.publicationRange?.from || next.until !== filter.publicationRange?.until)
+      change({
+        publicationRange: next.from === undefined && next.until === undefined ? undefined : next,
+      })
+  }
+  // The handles have separate hit areas even for a very narrow time window.
+  function pointer(e: React.PointerEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const width = rect.width - 32
+    const x = e.clientX - rect.left
+    if (!drag.current) {
+      const a = 8 + width * fraction(low)
+      const b = 24 + width * fraction(high)
+      const first = x < (a + b) / 2
+      const offset = x - (first ? a : b)
+      drag.current = { side: first ? 'from' : 'until', offset: Math.abs(offset) <= 8 ? offset : 0 }
+      e.currentTarget.setPointerCapture(e.pointerId)
+      const input = first ? left : right
+      input.current?.focus({ preventScroll: true })
+    }
+    const { side, offset } = drag.current
+    const ratio = (x - offset - (side === 'from' ? 8 : 24)) / width
+    return move(side, Math.round(start + span * ratio))
+  }
+  return (
+    <>
+      <Timeline
+        {...facets}
+        unit="stories"
+        values={facets.timeline}
+        range={range}
+        select={(i) =>
+          change({
+            publishedHours: undefined,
+            publicationRange: undefined,
+            since: start + i * step,
+            before: Math.min(end, start + (i + 1) * step),
+          })
+        }
+      />
+      <div
+        className="time-range"
+        role="group"
+        aria-label="Publication time"
+        onPointerDown={(e) => {
+          if (e.button === 0 && e.isPrimary) setDraft(pointer(e))
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) setDraft(pointer(e))
+        }}
+        onPointerUp={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+          commit(pointer(e))
+          drag.current = undefined
+        }}
+        onLostPointerCapture={() => {
+          drag.current = undefined
+          setDraft(undefined)
+        }}
+      >
+        <div className="time-track">
+          <i style={{ left: fraction(low) * 100 + '%', right: (1 - fraction(high)) * 100 + '%' }} />
+        </div>
+        {(['from', 'until'] as const).map((side) => {
+          const first = side === 'from'
+          const value = first ? low : high
+          return (
+            <input
+              key={side}
+              ref={first ? left : right}
+              type="range"
+              aria-label={first ? 'Minimum publication time' : 'Maximum publication time'}
+              aria-valuetext={first ? lower : upper}
+              min={start}
+              max={end}
+              value={value}
+              onChange={(e) => commit(move(side, +e.target.value))}
+              onKeyDown={(e) => {
+                const delta = {
+                  ArrowLeft: -1,
+                  ArrowDown: -1,
+                  ArrowRight: 1,
+                  ArrowUp: 1,
+                  PageDown: -10,
+                  PageUp: 10,
+                }[e.key]
+                if (delta) {
+                  e.preventDefault()
+                  commit(move(side, value + tick * delta))
+                }
+              }}
+            />
+          )
+        })}
+      </div>
+      <div className="time-labels">
+        <span>{lower}</span>
+        <span>{upper}</span>
+      </div>
+    </>
+  )
+}
+
+const levels = ['avoid', 'skim', 'read', 'lead'] as const
+const labels = { avoid: 'Low interest', skim: 'Skim', read: 'Read', lead: 'Read first' }
+const thresholds = ['All', 'Skim or higher', 'Read or higher', 'Read first']
+
+export function StoryExplorer({
+  facets,
+  filter,
+  go,
+  loading,
+}: {
+  facets: Page['facets']
+  filter: Filter
+  go: (filter: Filter) => void
+  loading: boolean
+}) {
+  const [open, expand] = useState(localStorage.getItem('explore') !== 'closed')
+  const [draft, setDraft] = useState<number>()
+  const dragging = useRef(false)
+  const minimum = draft ?? levels.indexOf(filter.readPriority ?? filter.minReadPriority ?? 'avoid')
+  const exact = draft === undefined ? filter.readPriority : undefined
+  const priorityLabel = exact ? labels[exact] + ' only' : thresholds[minimum]
+  const hidden = !!(filter.hideRead || filter.unread)
+  const change = (f: Filter) => go({ ...filter, ...f })
+  const within = (hours: number) => {
+    change({
+      publishedHours: hours || undefined,
+      since: undefined,
+      before: undefined,
+      publicationRange: undefined,
+    })
+  }
+  const range =
+    filter.before && filter.since
+      ? stamp(filter.since) + ' – ' + stamp(filter.before)
+      : filter.since
+        ? 'Since ' + stamp(filter.since)
+        : filter.before
+          ? 'Before ' + stamp(filter.before)
+          : ''
+  const bounds = filter.publicationRange
+  const windowHours = range || bounds ? undefined : filter.publishedHours || 0
+  const summary =
+    bounds && facets
+      ? [
+          bounds.from ?? (filter.publishedHours || filter.since ? facets.start : undefined),
+          bounds.until ?? filter.before,
+        ]
+          .map((t, i) => (t ? stamp(t) : i ? 'Now' : 'Oldest'))
+          .join(' – ')
+      : filter.publishedHours
+        ? 'Past ' + periods.find(([hours]) => hours === filter.publishedHours)?.[1]
+        : range
+  const reset = () => go({ view: 'all', minPriority: 1 })
+  const counts = facets?.readingDistribution ?? facets?.reading ?? {}
+  const peak = Math.max(1, ...Object.values(counts))
+  function setMinimum(value: number) {
+    setDraft(undefined)
+    change({ minReadPriority: value ? levels[value] : undefined, readPriority: undefined })
+  }
+  return (
+    <section className="explorer" aria-label="Story explorer">
+      <div className="explore-heading">
+        <button
+          aria-expanded={open}
+          onClick={() => {
+            expand(!open)
+            localStorage.setItem('explore', open ? 'closed' : 'open')
+          }}
+        >
+          <ChartNoAxesColumn /> Explore <ChevronDown />
+        </button>
+        <span>
+          {loading
+            ? 'Updating…'
+            : (facets?.total ?? 0).toLocaleString() + (facets?.total === 1 ? ' story' : ' stories')}
+        </span>
+        <button
+          className={hidden ? 'hide-read active' : 'hide-read'}
+          onClick={() => change({ hideRead: !hidden, unread: undefined })}
+        >
+          {hidden ? <Eye /> : <EyeOff />}
+          {hidden ? 'Show read' : 'Hide read'}
+        </button>
+        <button className="clear" onClick={reset}>
+          <RotateCcw />
+          Reset all
+        </button>
+      </div>
+      {open && (
+        <>
+          <div className="explore-charts">
+            <div>
+              <div className="chart-head">
+                <h3>Published</h3>
+                {(bounds || range) && (
+                  <button className="clear" onClick={() => within(0)}>
+                    Clear dates
+                  </button>
+                )}
+                <div className="segments">
+                  {periods.map(([hours, label]) => (
+                    <button
+                      key={hours}
+                      aria-pressed={hours === windowHours}
+                      onClick={() => within(hours)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {facets && <PublishedRange facets={facets} filter={filter} change={change} />}
+            </div>
+            <div>
+              <div className="chart-head">
+                <h3>Story priority</h3>
+                {exact ? (
+                  <button className="clear" onClick={() => setMinimum(0)}>
+                    {priorityLabel} ×
+                  </button>
+                ) : (
+                  <b>{priorityLabel}</b>
+                )}
+              </div>
+              <div className="priority-bars" role="group" aria-label="Select a single story priority">
+                {levels.map((key, index) => {
+                  const count = counts[key] || 0
+                  const label = labels[key]
+                  return (
+                    <button
+                      key={key}
+                      className={(exact ? key !== exact : index < minimum) ? 'outside-range' : undefined}
+                      title={label + ' only · ' + count.toLocaleString()}
+                      aria-label={label + ' only'}
+                      aria-description={count.toLocaleString() + (count === 1 ? ' story' : ' stories')}
+                      aria-pressed={key === exact}
+                      onClick={() =>
+                        change({
+                          readPriority: key === exact ? undefined : key,
+                          minReadPriority: undefined,
+                        })
+                      }
+                    >
+                      <i style={{ height: (100 * count) / peak + '%' }} />
+                      <span>
+                        {['Low', 'Skim', 'Read', 'First'][index]}
+                        <small>{count.toLocaleString()}</small>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <input
+                className={exact ? 'priority-range exact' : 'priority-range'}
+                type="range"
+                min="0"
+                max={levels.length - 1}
+                aria-label="Minimum story priority"
+                aria-valuetext={priorityLabel}
+                value={minimum}
+                style={
+                  { '--cutoff': (minimum / (levels.length - 1)) * 100 + '%' } as React.CSSProperties
+                }
+                onPointerDown={() => {
+                  dragging.current = true
+                }}
+                onChange={(e) => {
+                  if (dragging.current) setDraft(+e.target.value)
+                  else setMinimum(+e.target.value)
+                }}
+                onPointerUp={(e) => {
+                  dragging.current = false
+                  setMinimum(+e.currentTarget.value)
+                }}
+                onPointerCancel={() => {
+                  dragging.current = false
+                  setDraft(undefined)
+                }}
+              />
+            </div>
+          </div>
+          <TagFilter aggregate filter={filter} tags={facets?.tags || []} go={go} />
+        </>
+      )}
+      {!open && (
+        <small>
+          {[
+            summary,
+            (exact || minimum > 0) && priorityLabel,
+            ...(filter.tags || []),
+            ...(filter.excludeTags?.map((t) => '−' + t) || []),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </small>
+      )}
+    </section>
+  )
+}

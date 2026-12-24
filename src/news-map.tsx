@@ -20,13 +20,13 @@ const layers = [
     'affected',
     'Affected places',
     Radio,
-    'Places Qwen identified as directly affected. One report can affect several places.',
+    'Places identified as directly affected. One report can affect several places.',
   ],
   [
     'publisher',
     'Publishers',
     Building2,
-    'Publisher bases. Qwen estimates countries. You can set a more precise location.',
+    'Publisher bases. AI estimates countries. You can set a more precise location.',
   ],
 ] as const
 type Layer = (typeof layers)[number][0]
@@ -110,6 +110,14 @@ function PublisherLocations({ data, refresh }: { data: Data; refresh: () => void
         <Task run={() => save(input.current!.value.trim())}>Save location</Task>
         {item.manual && <Task run={() => save(null)}>Use estimate</Task>}
       </div>
+      <Task
+        run={async () => {
+          await request('estimate-newsrooms', {})
+          refresh()
+        }}
+      >
+        Estimate missing locations with AI
+      </Task>
       <small>
         Enter a city and country, or just a country. Save an empty field to hide this publisher.
       </small>

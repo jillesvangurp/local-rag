@@ -1,10 +1,9 @@
-import { backup } from 'node:sqlite'
-import { mkdir, chmod, readdir, unlink, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { db, story, run, one, all, day, hash, ingest, sources } from './db.ts'
+import { readdir, unlink, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { story, run, one, all, day, ingest, sources, eligibleEntry } from './db.ts'
 import { current, details, done } from './rank.ts'
 import { ensureBody } from './ai.ts'
-import { extract, fetchFeed, isYouTubeShort } from './feeds.ts'
+import { extract, fetchFeed, isYouTubeShort, type Feed } from './feeds.ts'
 import { web, download } from './net.ts'
 import { shelf } from './tags.ts'
 
@@ -13,7 +12,7 @@ export function opml() {
     s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const feeds = sources().filter((p) => p.kind !== 'Clip')
   return (
-    '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0"><head><title>News Agent</title></head><body>\n' +
+    '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0"><head><title>Local Rag</title></head><body>\n' +
     feeds
       .map(
         (p) =>
@@ -31,34 +30,7 @@ export function opml() {
     '\n</body></opml>'
   )
 }
-let pendingBackup: Promise<string> | undefined
-export function snapshot() {
-  if (pendingBackup) return pendingBackup
-  const task = async () => {
-    const path = process.env.READER_DB || 'data/daybook.sqlite'
-    if (path === ':memory:') throw Error('No persistent database')
-    const root = join(dirname(path), 'backups')
-    await mkdir(root, { mode: 0o700, recursive: true })
-    const key = hash(path).slice(0, 8) + '-'
-    const name = key + new Date().toISOString().slice(0, 10) + '.sqlite'
-    const target = join(root, name)
-    const existing = (await readdir(root))
-      .filter((f) => f.startsWith(key) && f.endsWith('.sqlite'))
-      .sort()
-      .reverse()
-    if (!existing.includes(name)) {
-      const { rename } = await import('node:fs/promises')
-      await backup(db, target + '.tmp')
-      await chmod(target + '.tmp', 0o600)
-      await rename(target + '.tmp', target)
-      for (const old of existing.slice(6)) await unlink(join(root, old))
-    }
-    return name
-  }
-  return (pendingBackup = task().finally(() => (pendingBackup = undefined)))
-}
 export async function maintain() {
-  await snapshot()
   for (const name of await readdir('data/audio').catch(() => [])) {
     if (!/^[a-f0-9]{64}$/.test(name)) continue
     const file = join('data/audio', name)
@@ -234,18 +206,66 @@ export async function clip(url: string) {
       Date.now(),
       item.id,
     )
+    for (const link of page.citations)
+      run(
+        'insert or replace into source_links values(?,?,?,?)',
+        item.id,
+        link.url,
+        link.label,
+        link.kind,
+      )
   }
   run('update stories set saved=1 where id=?', item.id)
   void cacheStory(item.id).catch(() => {})
   return details(item.id)
 }
-export async function previewFeed(url: string) {
-  const feed = await fetchFeed(url)
+export async function previewFeed(url: string, selector = '', unseenOnly = false) {
+  const feed = await fetchFeed(url, selector)
   if (!feed) throw Error('No feed found')
+  return feedSample(feed, unseenOnly)
+}
+
+export function feedSample(feed: Feed, unseenOnly = false) {
+  const now = Date.now()
+  const entries = new Map(feed.entries.filter((e) => eligibleEntry(e, now)).map((e) => [e.url, e]))
+  if (unseenOnly && entries.size) {
+    if (one('select 1 from sources where active=1 and url=?', feed.url)) entries.clear()
+    else {
+      const urls = JSON.stringify([...entries.keys()])
+      for (const { url } of all<{ url: string }>(
+        'select url from stories where url in (select value from json_each(?)) union select url from history where url in (select value from json_each(?))',
+        urls,
+        urls,
+      ))
+        entries.delete(url)
+    }
+  }
+  const articles = [...entries.values()]
+    .sort((a, b) => b.published - a.published)
+    .slice(0, 10)
+    .map(({ title, url, author, published, undated, feedSummary, excerpt }) => {
+      const clean = (text: string) =>
+        text.replace(/(?:^|\s)The post .{1,450} appeared first on .{1,160}$/, '').trim()
+      const text = clean(feedSummary || '') || clean(excerpt)
+      return {
+        title,
+        url,
+        author,
+        published: undated ? undefined : published,
+        excerpt: title.startsWith(text)
+          ? ''
+          : text.length > 240
+            ? text.slice(0, 239).trimEnd() + '…'
+            : text,
+      }
+    })
   return {
     name: feed.name,
     url: feed.url,
+    site: feed.site,
     kind: feed.kind,
-    examples: feed.entries.slice(0, 4).map((s) => s.title),
+    count: entries.size,
+    articles,
+    examples: articles.slice(0, 4).map((s) => s.title),
   }
 }

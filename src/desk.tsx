@@ -9,7 +9,8 @@ import {
   LoaderCircle,
   Sparkles,
 } from 'lucide-react'
-import { type Card, type Library, type Filter, tool, request, age } from './client.ts'
+import { type Card, type Library, type Filter, tool, age } from './client.ts'
+import { SocialProfiles } from './profiles.tsx'
 import { RichText, groups } from './controls.tsx'
 import type * as Desk from '../server/desk.ts'
 import type { healthReport, previewFeed } from '../server/library.ts'
@@ -57,7 +58,7 @@ export function useLoad<T>(name: string, args: object, version: string | number 
     set,
     reload: () => again((n) => n + 1),
     status: error ? (
-      <button className="error" onClick={() => again((n) => n + 1)}>
+      <button type="button" className="error" onClick={() => again((n) => n + 1)}>
         {error} · Retry
       </button>
     ) : !value && name ? (
@@ -127,7 +128,7 @@ export function DeskPage({ place, nav, lib }: { place: Place; nav: Nav; lib: Lib
           <Threads nav={nav} />
         )
       ) : place.page === pages[2][0] ? (
-        <Entities initial={place.name || ''} nav={nav} />
+        <Entities name={place.name || ''} nav={nav} />
       ) : place.page === pages[3][0] ? (
         <Profile lib={lib} nav={nav} />
       ) : (
@@ -140,27 +141,6 @@ function Morning({ nav }: { nav: Nav }) {
   const [minutes, choose] = useState(+(localStorage.edition || 15))
   type E = Awaited<ReturnType<typeof Desk.edition>>
   const { value: e, status, set } = useLoad<E>('edition', { minutes, brief: false })
-  const [pending, wait] = useState(false)
-  const [failure, warn] = useState('')
-  useEffect(() => {
-    if (!e || e.markdown || !e.stories.length) return
-    let active = true
-    wait(true)
-    warn('')
-    tool<E>('edition', { minutes })
-      .then((r) => {
-        if (active) set(r)
-      })
-      .catch((err) => {
-        if (active) warn(err.message)
-      })
-      .finally(() => {
-        if (active) wait(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [e])
   const sections = [
     'The briefing',
     'Don’t miss',
@@ -185,7 +165,9 @@ function Morning({ nav }: { nav: Nav }) {
             {n} min
           </button>
         ))}
-        <Task run={async () => set(await tool<E>('rebuild_edition', { minutes }))}>Rebuild</Task>
+        <Task run={async () => set(await tool<E>('rebuild_edition', { minutes }))}>
+          <Sparkles /> Rebuild with AI
+        </Task>
       </div>
       {status}
       {e && (
@@ -193,13 +175,14 @@ function Morning({ nav }: { nav: Nav }) {
           <p className="note">
             {e.date} · {e.stories.length} picks · {e.used} min estimated including previews
           </p>
-          {pending && !e.markdown && (
-            <p className="working">
-              <Sparkles />
-              Writing your briefing…
-            </p>
+          {!e.markdown && !!e.stories.length && (
+            <Task
+              key={minutes}
+              run={async () => set(await tool<E>('edition', { minutes, brief: true }))}
+            >
+              <Sparkles /> Write briefing
+            </Task>
           )}
-          {failure && <p>{failure}</p>}
           {e.markdown && (
             <div className="briefing">
               <RichText text={e.markdown} open={nav.open} />
@@ -367,9 +350,8 @@ export function Links({ links, nav }: { links: ReturnType<typeof outlinks>; nav:
     </div>
   )
 }
-function Entities({ initial, nav }: { initial: string; nav: Nav }) {
-  const [name, choose] = useState(initial),
-    [draft, input] = useState(initial)
+function Entities({ name, nav }: { name: string; nav: Nav }) {
+  const [draft, input] = useState(name)
   const { value: popular } = useLoad<ReturnType<typeof Desk.entities>>('entity', {})
   const { value: e, status } = useLoad<ReturnType<typeof Desk.entity>>(name ? 'entity' : '', { name })
   const { value: references } = useLoad<ReturnType<typeof outlinks>>(name ? 'references' : '', {
@@ -378,9 +360,7 @@ function Entities({ initial, nav }: { initial: string; nav: Nav }) {
   const [research, set] = useState<Awaited<ReturnType<typeof investigate>>>()
   const [mode, select] = useState('perspectives')
   function jump(n: string) {
-    choose(n)
-    input(n)
-    set(undefined)
+    nav.visit({ page: pages[2][0], name: n || undefined })
   }
   return (
     <>
@@ -425,6 +405,7 @@ function Entities({ initial, nav }: { initial: string; nav: Nav }) {
             >
               Wikipedia ↗
             </a>
+            <SocialProfiles key={e.name} name={e.name} linked={e.profiles} />
             <Task
               run={async () => {
                 await tool('topic', { name, action: 'track' })
@@ -549,8 +530,8 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
         <>
           <h2>Discovery mix</h2>
           <p>
-            Target shares for Discover. Available stories determine the actual mix. Shares must add up to
-            100.
+            Target shares for Discover → From my sources. Available stories determine the actual mix.
+            Shares must add up to 100.
           </p>
           <form
             className="desk-controls"
@@ -579,7 +560,10 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
             <button className="outline">Apply mix</button>
           </form>
           <h2>Quality filters</h2>
-          <p>Applies to For you and Discover. Saved items and priority 5 bypass these thresholds.</p>
+          <p>
+            Applies to For you and Discover → From my sources. Saved items and priority 5 bypass these
+            thresholds.
+          </p>
           <form
             className="desk-controls"
             onSubmit={(e) => {
@@ -724,11 +708,6 @@ function Report({ nav }: { nav: Nav }) {
         <a className="outline" href="/api/export.opml">
           Export OPML
         </a>
-        <Task
-          run={async () => set('Daily backup · ' + (await request<{ file: string }>('backup', {})).file)}
-        >
-          Check daily backup
-        </Task>
         <a
           className="token"
           ref={(el) => {
@@ -736,12 +715,11 @@ function Report({ nav }: { nav: Nav }) {
           }}
           title="Drag to your Firefox bookmarks toolbar"
         >
-          Save to News Agent ↗
+          Save to Local Rag ↗
         </a>
       </div>
       <p className="note">
-        Drag Save to News Agent to your bookmarks toolbar to capture a page or find its feed. Seven daily
-        SQLite backups are kept locally.
+        Drag Save to Local Rag to your bookmarks toolbar to capture a page or find its feed.
       </p>
       <div className="desk-controls">
         <input
@@ -925,6 +903,7 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
   const [field, select] = useState<keyof Grades>(
     (Object.keys(filter.minScores || filter.maxScores || {})[0] || 'evidence') as keyof Grades,
   )
+  const [minimum, setMinimum] = useState((filter.minSeconds || 0) / 60)
   const active =
     filter.language ||
     filter.minSeconds ||
@@ -935,7 +914,7 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
     filter.annotated
   return (
     <details className="desk advanced" open={active ? true : undefined}>
-      <summary>Language, duration &amp; quality{active ? ' · active' : ''}</summary>
+      <summary>Language, media, quality &amp; notes{active ? ' · active' : ''}</summary>
       <form
         className="desk-controls"
         onSubmit={(e) => {
@@ -965,12 +944,23 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
           ))}
         </select>
         <label>
-          Min minutes
-          <input type="number" name="min" min={0} defaultValue={(filter.minSeconds || 0) / 60 || ''} />
+          Min media minutes
+          <input
+            type="number"
+            name="min"
+            min={0}
+            defaultValue={minimum || ''}
+            onChange={(e) => setMinimum(+e.target.value)}
+          />
         </label>
         <label>
-          Max minutes
-          <input type="number" name="max" min={0} defaultValue={(filter.maxSeconds || 0) / 60 || ''} />
+          Max media minutes
+          <input
+            type="number"
+            name="max"
+            min={Math.max(1, minimum)}
+            defaultValue={(filter.maxSeconds || 0) / 60 || ''}
+          />
         </label>
         <select
           aria-label="Score dimension"
@@ -989,12 +979,13 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
             type="number"
             min={0}
             max={100}
+            placeholder="0–100"
             name="quality"
             defaultValue={Object.values(filter.minScores || filter.maxScores || {})[0]}
           />
         </label>
         <label>
-          <input type="checkbox" name="resume" defaultChecked={filter.resume} /> In progress
+          <input type="checkbox" name="resume" defaultChecked={filter.resume} /> Media in progress
         </label>
         <label>
           <input type="checkbox" name="annotated" defaultChecked={filter.annotated} /> With notes
@@ -1017,12 +1008,13 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
               })
             }
           >
-            Reset
+            Reset these filters
           </button>
         )}
       </form>
       <p className="note">
-        Duration filters use known video and podcast lengths. Open a video to load missing details.
+        Duration uses known video and podcast lengths. Quality scores range from 0 to 100 and include
+        estimates.
       </p>
     </details>
   )

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "News Agent · Already visited",
+  "name": "Local Rag · Already visited",
   "version": "1.0",
-  "description": "Compare unread News Agent links with Firefox history on this device.",
+  "description": "Compare unread Local Rag links with Firefox history on this device.",
   "permissions": ["history"],
   "background": { "scripts": ["background.js"] },
   "content_scripts": [{ "matches": ["http://127.0.0.1/*"], "js": ["daybook.js"] }]

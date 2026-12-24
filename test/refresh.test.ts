@@ -69,6 +69,38 @@ test('parallel refresh adds every result and reuses ETags', async (t) => {
   assert.equal(source(2)?.checked, other)
 })
 
+test('busy news polls faster, including when a publisher returns 304', async (t) => {
+  const entries = Array.from(
+    { length: 10 },
+    (_, n) => `<item><title>Report ${n}</title><link>https://example.net/${n}</link></item>`,
+  ).join('')
+  let unchanged = false
+  t.mock.method(https, 'get', (_url: URL, opts: unknown, cb: (response: Readable) => void) => {
+    const body = Buffer.from(`<rss><channel><title>Daily News</title>${entries}</channel></rss>`)
+    const response = Object.assign(Readable.from(unchanged ? [] : [body]), {
+      statusCode: unchanged ? 304 : 200,
+      headers: { etag: '"edition"' },
+    })
+    queueMicrotask(() => cb(response))
+    return new EventEmitter()
+  })
+  const { id } = await follow('https://8.8.8.8/rss')
+  const minutes = () => (source(id)!.due - source(id)!.succeeded) / 60000
+  assert.equal(minutes(), 10)
+  unchanged = true
+  for (const [group, volume, expected] of [
+    ['News', 10, 10],
+    ['News', 3, 30],
+    ['News', 0.5, 180],
+    ['Blogs', 10, 30],
+    ['Blogs', 3, 60],
+  ] as const) {
+    run('update sources set volume=?,shelf=? where id=?', volume, group, id)
+    assert.deepEqual(await refresh(id, true), { added: 0, errors: [] })
+    assert.equal(minutes(), expected)
+  }
+})
+
 test('retry hints include seconds, HTTP dates and the Mastodon reset time', () => {
   const now = Date.now()
   const reset = new Date(now + 63000).toISOString()
@@ -122,4 +154,74 @@ test('one Mastodon rate limit defers the queue on that server only', async (t) =
   assert.equal((await refresh(12, true)).deferred, 1)
   assert.equal((await refresh(13, true)).deferred, 1)
   assert.deepEqual(requests.sort(), ['2.2.2.2', '3.3.3.3'])
+})
+
+test('custom intervals, due-only jobs, scheduled checks and dashboard history agree', async (t) => {
+  const { execute } = await import('../server/tools.ts')
+  const { syncStatus, scheduledRefresh } = await import('../server/refresh.ts')
+  const { syncDashboard, syncHistoryForSource } = await import('../server/sync-dashboard.ts')
+  const { ingest, prune, day } = await import('../server/db.ts')
+  run('update sources set active=0')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const requests: string[] = []
+  t.mock.method(https, 'get', (url: URL, opts: unknown, cb: (r: Readable) => void) => {
+    requests.push(url.hostname)
+    queueMicrotask(() => cb(Object.assign(Readable.from([]), { statusCode: 304, headers: {} })))
+    return new EventEmitter()
+  })
+  for (const id of [41, 42, 43])
+    run(
+      "insert into sources(id,kind,name,url,selector,checked,succeeded) values(?,'RSS','Sample',?,'',?,?)",
+      id,
+      'https://8.8.8.' + (id - 40) + '/feed',
+      now,
+      now,
+    )
+  const edit = (id: number, intervalMinutes: number) => execute('edit_source', { id, intervalMinutes })
+  await edit(41, 15)
+  await edit(42, 43200)
+  await assert.rejects(edit(42, 1))
+  assert.equal(source(42)!.due, now + 30 * day)
+  const later = now + day
+  run("update sources set due=?,retry_after=?,error='Previous error' where id=43", later, later)
+  await edit(43, 15)
+  assert.equal(source(43)!.due, later)
+  now += 15 * 60000
+  assert.equal(syncStatus().dueCount, 1)
+  const job = startRefresh('due')
+  assert.equal(job.total, 1)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(job.running, false)
+  assert.deepEqual(job.errors, [])
+  assert.deepEqual(requests, ['8.8.8.1'])
+  assert.equal(source(41)!.due, now + 15 * 60000)
+  assert.equal(syncHistoryForSource(41)[0].trigger, 'due')
+  await scheduledRefresh()
+  assert.equal(refreshStatus(), job)
+  now += 15 * 60000
+  await scheduledRefresh()
+  assert.equal(refreshStatus().mode, 'scheduled')
+  assert.equal(syncHistoryForSource(41).length, 2)
+  await edit(41, 0)
+  assert.equal(source(41)!.due, now + 180 * 60000)
+  ingest(41, [
+    {
+      title: 'Just arrived',
+      url: 'https://example.net/latest',
+      published: now - day,
+      image: '',
+      media: '',
+      excerpt: '',
+    },
+  ])
+  assert.equal(syncStatus(0).arrivals, 1)
+  const row = syncDashboard(1).rows.find((s) => s.id === 41)!
+  assert.equal(
+    row.checks.reduce((a, b) => a + b),
+    2,
+  )
+  assert.equal(row.arrivals.at(-1), 1)
+  prune(now + 31 * day)
+  assert.equal(syncHistoryForSource(41).length, 0)
 })

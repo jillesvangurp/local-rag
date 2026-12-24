@@ -1,6 +1,8 @@
+import type { modelSettings } from '../server/models.ts'
 import type { browse, info, details, Filter } from '../server/rank.ts'
 import type { health } from '../server/ai.ts'
 import type { historySettings } from '../server/history.ts'
+export type ModelSettings = Awaited<ReturnType<typeof modelSettings>>
 export type Library = ReturnType<typeof info> & { ai: Awaited<ReturnType<typeof health>> }
 export type Publisher = Library['sources'][number]
 export type Page = Awaited<ReturnType<typeof browse>>

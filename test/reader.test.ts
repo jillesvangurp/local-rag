@@ -11,8 +11,10 @@ import { download, publicIP, web } from '../server/net.ts'
 process.env.READER_DB = ':memory:'
 const { ingest, story, run, db, prune, day, catchUp } = await import('../server/db.ts')
 const { browse, info, related, suggestions } = await import('../server/rank.ts')
-const { sentences, selectQuotes, encoder, candidates } = await import('../server/ai.ts')
+const { sentences, selectQuotes, encoder } = await import('../server/ai.ts')
+const { classificationCandidates, classifyHeadlines } = await import('../server/decisions.ts')
 const { execute } = await import('../server/tools.ts')
+const { feedSample } = await import('../server/library.ts')
 const { matchHistory } = await import('../server/history.ts')
 
 const entry = (n: number, age = 0): Entry => ({
@@ -53,6 +55,71 @@ test('RSS, Atom, Mastodon and YouTube parsing', () => {
   )
   assert.throws(() => parseFeed('<!ENTITY x SYSTEM "x">', 'https://sample.org/rss'))
 })
+test('feed previews provide safe publication and article links, without importing anything', () => {
+  const feed = parseFeed(
+    `<rss><channel><title>New site</title><link>https://new.test/blog/</link>
+    <item><title>First</title><link>/one</link><dc:creator>Jan</dc:creator>
+      <description><![CDATA[<p>A report.</p> The post First appeared first on New site.]]></description></item>
+    <item><title>Bad</title><link>javascript:alert(1)</link></item></channel></rss>`,
+    'https://news.test/feed',
+  )
+  const before = db.prepare('select total_changes()').get()
+  const sample = feedSample(feed)
+  assert.equal(sample.site, 'https://new.test/blog/')
+  assert.deepEqual(sample.examples, ['First'])
+  assert.deepEqual(sample.articles, [
+    {
+      title: 'First',
+      url: 'https://news.test/one',
+      published: undefined,
+      author: 'Jan',
+      excerpt: 'A report.',
+    },
+  ])
+  const atom = parseFeed(
+    '<feed><link rel="self" href="/rss"/><link rel="alternate" href="/journal"/></feed>',
+    feed.url,
+  )
+  assert.equal(atom.site, 'https://news.test/journal')
+  assert.equal(feedSample(atom).count, 0)
+  assert.equal(
+    parseFeed('<rss><channel><link>javascript:alert(1)</link></channel></rss>', feed.url).site,
+    'https://news.test',
+  )
+  assert.deepEqual(db.prepare('select total_changes()').get(), before)
+})
+
+test('discovery previews skip followed feeds, duplicate URLs and stories already in the reader', () => {
+  ingest(1, [entry(1)])
+  run('insert into history values(?,?,?)', 1, entry(2).url, Date.now() + day)
+  const feed = {
+    name: 'New site',
+    kind: 'RSS',
+    url: 'https://new.test/feed',
+    site: 'https://new.test',
+    entries: [entry(1), entry(2), entry(3, 5), entry(3, 5), entry(4, 91), entry(5, 1)],
+  }
+  const before = db.prepare('select total_changes()').get()
+  assert.equal(feedSample(feed).count, 4)
+  assert.deepEqual(feedSample(feed, true).examples, ['Dispatch 5', 'Dispatch 3'])
+  assert.equal(feedSample({ ...feed, url: 'https://quiet.com/rss' }, true).count, 0)
+  const many = feedSample({ ...feed, entries: Array.from({ length: 15 }, (_, i) => entry(i)) })
+  assert.equal(many.count, 15)
+  assert.equal(many.articles.length, 10)
+  assert.deepEqual(db.prepare('select total_changes()').get(), before)
+})
+
+test('discovery excludes known publications and suggests each domain only once', () => {
+  run("update sources set site='https://quantamagazine.org/' where id=1")
+  ingest(2, [entry(1)])
+  run(
+    `update stories set links='["https://www.quantamagazine.org/one","https://www.carbonbrief.org/story"]'`,
+  )
+  const names = suggestions().map((s) => new URL(s.url).hostname.replace(/^www\./, ''))
+  assert.ok(!names.includes('quantamagazine.org'))
+  assert.equal(names.filter((n) => n === 'carbonbrief.org').length, 1)
+})
+
 test('HTML fallback uses unique article links and supports custom selectors', () => {
   const doc = new JSDOM(
     '<nav><a href="/news">Navigate to news</a></nav><h2><a href="/a">A sufficiently long title</a></h2><h2><a href="/a">A sufficiently long title</a></h2><a class="note" href="/short">Note</a>',
@@ -91,6 +158,14 @@ test('shelf lives, channel order, skip, catch up and Firefox matching', async ()
   ingest(4, [entry(4, 1), entry(5, 20)])
   assert.deepEqual(
     (await browse({ view: 'queue' })).stories.map((s) => s.id),
+    [4, 5, 1],
+  )
+  assert.deepEqual(
+    (await browse({ view: 'queue', shelf: 'YouTube' })).stories.map((s) => s.id),
+    [4, 5],
+  )
+  assert.deepEqual(
+    (await browse({ view: 'queue', oldest: true })).stories.map((s) => s.id),
     [1, 5, 4],
   )
   assert.equal(info().quiet, 1)
@@ -106,7 +181,7 @@ test('shelf lives, channel order, skip, catch up and Firefox matching', async ()
   await execute('feedback', { id: 1, action: 'unread' })
   assert.equal(info().quiet, 1)
   assert.equal(story(1)?.ignore_visit, 1)
-  assert.equal(candidates(50).filter((s) => s.source === 4).length, 0)
+  assert.equal(classificationCandidates(50).filter((s) => s.source === 4).length, 0)
 })
 test('feedback, diversity and related coverage use local vectors', async () => {
   ingest(2, [entry(1), entry(2), entry(3)])
@@ -245,12 +320,40 @@ test('source tags are inherited and story overrides survive retagging and negati
   assert.equal(info().tags.find((t) => t.name === 'europe')?.count, 2)
 })
 
+test('people insights use linked accounts on cached results without tracking a topic', async (t) => {
+  ingest(1, [entry(1)])
+  run("update stories set body='Jo Díaz (@diaz@books.example) writes about books.'")
+  const data = { people: ['Jo Díaz'], entities: [], tags: [], profiles: ['https://invented.example'] }
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ message: { content: JSON.stringify(data) } }),
+  )
+  const get = async () =>
+    ((await execute('insight', { id: 1, part: 'people' })) as import('../server/insights.ts').People)
+      .profiles['Jo Díaz']
+  assert.deepEqual(
+    (await get()).map((p) => p.handle),
+    ['@diaz@books.example'],
+  )
+  run("insert into source_links values(1,'https://bsky.app/profile/jo.example','Jo Díaz','Reference')")
+  assert.deepEqual(
+    (await get()).map((p) => p.handle),
+    ['@jo.example', '@diaz@books.example'],
+  )
+  const { entity } = await import('../server/desk.ts')
+  assert.deepEqual(entity('Jo Díaz').profiles, await get())
+  assert.deepEqual(info().topics, [])
+})
+
 test('Qwen research restricts links and names to evidence, coalesces requests and invalidates by content', async (t) => {
   ingest(1, [entry(1)])
   run("update stories set body='Jane Austen at Bath Abbey', links='[\"https://example.com/abbey\"]'")
   let calls = 0
   const mocked = [
-    { people: ['Jane Austen', 'Invented'], entities: ['Bath Abbey'], tags: ['Books'] },
+    {
+      people: ['Jane Austen', 'Invented'],
+      entities: ['Bath Abbey'],
+      tags: ['Books', 'Kultur', 'Site-only'],
+    },
     {
       links: [0, 43],
       recommendations: [{ id: 555, reason: 'Invalid' }],
@@ -268,6 +371,7 @@ test('Qwen research restricts links and names to evidence, coalesces requests an
   assert.deepEqual(a, b)
   assert.equal(calls, 1)
   assert.deepEqual((a as { people: string[] }).people, ['Jane Austen'])
+  assert.deepEqual((a as { tags: string[] }).tags, ['culture'])
   assert.deepEqual(((await get('explore')) as { links: string[] }).links, ['https://example.com/abbey'])
   assert.deepEqual(await get('tldr'), { markdown: '**Austen**' })
   await get('tldr')
@@ -313,36 +417,172 @@ test('publisher groups keep blog posts out of News and section labels split mixe
   assert.equal((await find('news')).length, 2)
 })
 
-test('Qwen only classifies fresh undecided news, reusing cached results until text changes', async (t) => {
-  const { classifyHeadlines } = await import('../server/ai.ts')
+test('decisions tag fresh stories, preserve explicit genres and cache until text changes', async (t) => {
   await execute('edit_source', { id: 1, shelf: 'News' })
-  ingest(1, [entry(1), entry(2, 7), { ...entry(3), title: 'Editorial: a letter' }, entry(4)])
+  ingest(1, [entry(1), entry(2, 8), { ...entry(3), title: 'Editorial: a letter' }, entry(4)])
   ingest(2, [entry(5)])
   run('update stories set visited=1 where id=4')
-  let calls = 0
-  t.mock.method(globalThis, 'fetch', async (_url: unknown, opts?: RequestInit) => {
-    const payload = JSON.parse(String(opts?.body))
-    assert.deepEqual(Object.keys(JSON.parse(payload.messages[1].content)), ['s0'])
+  run("insert into topics(name) values ('Clean power')")
+  const genres: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, opts?: RequestInit) => {
+    assert.ok(url.endsWith('/v1/systemone'))
+    const { state, questions } = JSON.parse(String(opts?.body))
+    const choice = (choice: string) => ({ type: 'choice', choice, confidence: 0.91 })
+    assert.match(questions.tag0.instructions, /clean power/)
+    if (questions.genre) genres.push(state)
     return Response.json({
-      message: {
-        content: JSON.stringify({
-          s0: {
-            geography: { scope: 'world', places: [], eventLocation: 'Paris, France' },
-            genre: calls++ ? 'news' : 'opinion',
-          },
-        }),
+      answers: {
+        priority: { type: 'choice', choice: 'read', confidence: 0.9 },
+        topic: choice('energy'),
+        genre: choice(state === 'Dispatch 1' ? 'opinion' : 'report'),
+        scope: choice('world'),
+        tag0: { type: 'noul', noul: 0.93 },
       },
     })
   })
-  assert.equal(await classifyHeadlines(), 1)
+  assert.equal(await classifyHeadlines(), 3)
+  assert.deepEqual(genres, ['Dispatch 1'])
+  assert.deepEqual(JSON.parse(story(5)!.tags), ['energy', 'clean power'])
   assert.equal((await browse({ category: 'opinion', view: 'all' })).stories.length, 2)
   assert.equal(await classifyHeadlines(), 0)
   ingest(1, [entry(1)])
   assert.equal(await classifyHeadlines(), 0)
   ingest(1, [{ ...entry(1), title: 'New report' }])
+  assert.equal(story(1)?.genre_detail, '')
+  assert.equal(story(1)?.genre_confidence, null)
   assert.equal(await classifyHeadlines(), 1)
   assert.equal(story(1)?.genre, 'news')
-  assert.equal(calls, 2)
+  assert.deepEqual(genres, ['Dispatch 1', 'New report'])
+})
+
+test('six editorial choices retain the winning format and map to three reader tabs', async (t) => {
+  await execute('edit_source', { id: 1, shelf: 'News' })
+  const formats = ['report', 'opinion', 'background', 'service', 'gossip', 'humor']
+  const topics = ['justice', 'safety', 'weather', 'games', 'other', 'culture']
+  ingest(
+    1,
+    formats.map((_, i) => entry(i + 1)),
+  )
+  run("update stories set genre='article', genre_version='decision/d1-omni:600m/1', tags='[\"sports\"]'")
+  run("update stories set analysis='old/v3',tags='[\"curated\"]' where id=6")
+  await execute('tag', { id: 1, target: 'story', action: 'add', name: 'important' })
+  await execute('tag', { id: 2, target: 'story', action: 'remove', name: 'safety' })
+  t.mock.method(globalThis, 'fetch', async (url: string, opts?: RequestInit) => {
+    assert.ok(url.endsWith('/v1/systemone'))
+    const { state, questions } = JSON.parse(String(opts?.body))
+    assert.equal(questions.genre.instructions, 'Which best describes this article?')
+    assert.deepEqual(Object.keys(questions.genre.criteria), formats)
+    const i = Number(state.split(' ')[1]) - 1
+    assert.ok(Object.hasOwn(questions.topic.criteria, topics[i]))
+    return Response.json({
+      answers: {
+        priority: { type: 'choice', choice: 'read', confidence: 0.9 },
+        genre: { type: 'choice', choice: formats[i], confidence: 0.31 },
+        topic: { type: 'choice', choice: topics[i], confidence: 0.91 },
+        scope: { type: 'choice', choice: 'other', confidence: 0.8 },
+      },
+    })
+  })
+  assert.equal(await classifyHeadlines(), formats.length)
+  assert.equal(await classifyHeadlines(), 0)
+  for (const [i, format] of formats.entries()) {
+    const s = story(i + 1)!
+    assert.equal(s.genre_detail, format)
+    assert.equal(s.genre_confidence, 0.31)
+    assert.match(s.genre_version, /^decision\/.+\/3$/)
+  }
+  const cards = (await browse({ view: 'all' })).stories.sort((a, b) => a.id - b.id)
+  assert.deepEqual(
+    cards.map((s) => s.category),
+    ['news', 'opinion', 'article', 'article', 'article', 'article'],
+  )
+  assert.deepEqual(
+    cards.map((s) => s.tags),
+    [['justice', 'important'], [], ['weather'], ['games'], [], ['culture']],
+  )
+})
+
+test('feed sections and fixed media types take precedence over a stale inferred genre', async (t) => {
+  await execute('edit_source', { id: 1, shelf: 'News' })
+  ingest(1, [
+    { ...entry(1), section: 'opinion' },
+    { ...entry(2), section: 'article' },
+    { ...entry(3), audio: true },
+  ])
+  run("update stories set genre='news',genre_version='old'")
+  t.mock.method(globalThis, 'fetch', async (_url: string, opts?: RequestInit) => {
+    const { questions } = JSON.parse(String(opts?.body))
+    assert.equal(questions.genre, undefined)
+    return Response.json({
+      answers: {
+        priority: { type: 'choice', choice: 'read', confidence: 0.9 },
+        topic: { type: 'choice', choice: 'other', confidence: 0.9 },
+        scope: { type: 'choice', choice: 'local', confidence: 0.6 },
+      },
+    })
+  })
+  assert.equal(await classifyHeadlines(), 3)
+  const cards = (await browse({ view: 'all' })).stories.sort((a, b) => a.id - b.id)
+  assert.deepEqual(
+    cards.map((s) => s.category),
+    ['opinion', 'article', 'podcast'],
+  )
+  assert.equal(story(1)?.genre_detail, '')
+  assert.equal(story(2)?.genre_confidence, null)
+})
+
+test('decisions keep older analysis and tag edits and discard stale responses', async (t) => {
+  ingest(1, [entry(1), entry(2), entry(3)])
+  run(
+    `update stories set genre='news', genre_version='old', geography='{"scope":"world","places":["Cuba"]}', summary='Earlier summary' where id=1`,
+  )
+  await execute('tag', { id: 1, target: 'story', action: 'remove', name: 'energy' })
+  t.mock.method(globalThis, 'fetch', async (_url: string, opts?: RequestInit) => {
+    const { state } = JSON.parse(String(opts?.body))
+    if (state === 'Dispatch 2') ingest(1, [{ ...entry(2), title: 'Updated' }])
+    return Response.json({
+      answers: {
+        priority: { type: 'choice', choice: 'read', confidence: 0.9 },
+        topic: { type: 'choice', choice: 'energy', confidence: state === 'Dispatch 3' ? 0.1 : 0.9 },
+      },
+    })
+  })
+  await classifyHeadlines()
+  assert.equal(story(1)?.summary, 'Earlier summary')
+  assert.deepEqual(JSON.parse(story(1)!.geography).places, ['Cuba'])
+  assert.deepEqual(((await execute('article', { id: 1, preview: true })) as { tags: string[] }).tags, [])
+  assert.deepEqual(
+    classificationCandidates(10).map((s) => s.id),
+    [2],
+  )
+  assert.equal(story(2)?.tags, '[]')
+  assert.equal(story(3)?.tags, '[]')
+})
+
+test('RSS and Atom summaries are searchable previews, separate from full feed text and cached analysis', async () => {
+  const rss = parseFeed(
+    '<rss><channel><item><title>A report</title><link>https://paper.test/a</link><description><![CDATA[<p>Havana brief</p><script>hidden</script>]]></description><content:encoded>Full report</content:encoded></item></channel></rss>',
+    'https://paper.test/feed',
+  )
+  const atom = parseFeed(
+    '<feed><entry><title>Another story</title><link href="https://paper.test/b"/><summary>Atom brief</summary><content>Full article</content></entry></feed>',
+    'https://paper.test/atom',
+  )
+  ingest(1, [...rss.entries, ...atom.entries])
+  run("update stories set summary='Cached AI',media='https://paper.test/video'")
+  const article = (await execute('article', { id: 1 })) as { preview: string; text: string; ai: boolean }
+  assert.equal(article.preview, 'Havana brief')
+  assert.equal(article.text, 'Full report')
+  assert.equal(article.ai, false)
+  assert.equal(story(2)?.excerpt, 'Full article')
+  assert.equal((await browse({ view: 'all', query: 'Havana' })).stories[0].id, 1)
+  assert.equal(
+    ((await execute('article', { id: 2, preview: true })) as { preview: string }).preview,
+    'Atom brief',
+  )
+  ingest(1, [{ ...rss.entries[0], feedSummary: 'Updated brief' }])
+  assert.equal(story(1)?.feed_summary, 'Updated brief')
+  assert.equal(story(1)?.summary, 'Cached AI')
 })
 
 test('YouTube filters Shorts in channel and playlist feeds without dropping ordinary videos', () => {
@@ -383,10 +623,56 @@ test('old Shorts are absent from browsing, recommendations, AI and MCP even at p
   assert.equal(info().sources.find((s) => s.id === 4)?.unread, 1)
   assert.deepEqual(related(2), [])
   assert.deepEqual(
-    candidates(10).map((s) => s.id),
+    classificationCandidates(10).map((s) => s.id),
     [2],
   )
   assert.equal(story(1), undefined)
   await assert.rejects(async () => execute('article', { id: 1 }), /Unknown story/)
   assert.equal(db.prepare('select saved from stories where id=1').get()?.saved, 1)
+})
+
+test('All stories aggregates full filtered results by publication, priority and exact multi-word tags', async () => {
+  ingest(1, [entry(1), entry(2, 1)])
+  ingest(2, [entry(3, 10)])
+  run('update stories set tags=\'["science","new york"]\',overrides=\'{"new york":true}\'')
+  run('update sources set manual_priority=id+2 where id<=2')
+  const page = await browse({ view: 'all', aggregate: true, limit: 1 })
+  assert.equal(page.stories.length, 1)
+  assert.equal(page.facets?.total, 3)
+  const from = story(2)!.published
+  const until = story(1)!.published
+  const narrowed = await browse({ view: 'all', aggregate: true, publicationRange: { from, until } })
+  assert.deepEqual(
+    narrowed.stories.map((s) => s.id),
+    [2],
+  )
+  assert.equal(narrowed.facets?.total, 1)
+  assert.equal(
+    narrowed.facets?.timeline.reduce((a, b) => a + b),
+    3,
+  )
+  assert.equal(narrowed.facets?.tags.find((t) => t.name === 'new york')?.count, 1)
+  assert.equal((await browse({ view: 'all', publicationRange: { from }, offset: 1 })).stories.length, 1)
+  assert.equal((await browse({ view: 'all', publicationRange: { until } })).stories.length, 2)
+  assert.equal(
+    page.facets?.timeline.reduce((a, b) => a + b),
+    3,
+  )
+  assert.deepEqual(page.facets?.priorities, [
+    { level: 3, count: 2 },
+    { level: 4, count: 1 },
+  ])
+  assert.equal(page.facets?.tags.find((t) => t.name === 'new york')?.count, 3)
+  assert.equal(
+    (await browse({ view: 'all', aggregate: true, since: Date.now() - day * 2 })).facets?.total,
+    2,
+  )
+  assert.equal((await browse({ view: 'all', aggregate: true, minPriority: 4 })).facets?.total, 1)
+  assert.equal(
+    (await browse({ view: 'all', aggregate: true, readPriority: page.stories[0].readPriority })).facets
+      ?.total,
+    page.facets?.reading[page.stories[0].readPriority],
+  )
+  assert.equal((await browse({ view: 'all', offset: 1, aggregate: true })).facets, undefined)
+  assert.equal((await browse({ view: 'all', aggregate: true, tags: ['missing'] })).facets?.total, 0)
 })

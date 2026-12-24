@@ -46,17 +46,17 @@ export function Areas({ lib, changed }: { lib: Library; changed: (removed?: stri
           </Task>
         </div>
       ))}
-      {lib.ai.chat ? (
+      {lib.ai.analysis ? (
         <Task
           run={async () =>
             suggest(await tool<Awaited<ReturnType<typeof suggestAreas>>>('suggest_areas'))
           }
         >
           <Sparkles />
-          Suggest areas with Qwen
+          Suggest areas with AI
         </Task>
       ) : (
-        <p>Qwen is offline. You can add areas manually.</p>
+        <p>The reading model is offline. You can add areas manually.</p>
       )}
       {suggestions?.length === 0 && (
         <p>No new areas suggested from your publishers and recent coverage.</p>
@@ -291,7 +291,7 @@ export function NewspaperPage({
           Regenerate
         </button>
       </div>
-      <h1>News Agent</h1>
+      <h1>Local Rag</h1>
       <div className="paper-index">
         {sections.map((s, i) => (
           <button key={i} onClick={() => document.getElementById('paper-' + i)?.scrollIntoView()}>
@@ -326,17 +326,27 @@ export function NewspaperPage({
 
 export function SocialPosts({ item, open }: { item: Card; open: Nav['open'] }) {
   if (!item.posts.length) return null
+  const images = item.posts.reduce((sum, p) => sum + p.imageCount, item.imageAlts?.length || 0)
   return (
     <details className="social-posts">
       <summary>
         {item.posts.length + 1} posts ·{' '}
+        {images > 0 && (images === 1 ? '1 image · ' : images + ' images · ')}
         {new Date(item.published).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
       </summary>
       {item.posts.map((s) => (
-        <button key={s.id} onClick={() => open(s.id)}>
+        <button key={s.id} className={s.read ? 'read' : undefined} onClick={() => open(s.id)}>
           <time>
             {new Date(s.published).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </time>
+          {s.imageCount > 0 && (
+            <img
+              src={'/image/' + s.id + '/thumb'}
+              alt=""
+              loading="lazy"
+              onError={(e) => (e.currentTarget.hidden = true)}
+            />
+          )}
           {s.read && <Check aria-label="Read" />}
           <span>{s.title}</span>
         </button>

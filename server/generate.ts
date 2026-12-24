@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { hash, one, run, story } from './db.ts'
-import { ask, model } from './ai.ts'
+import { ask, model, outputLanguage } from './ai.ts'
 const pending = new Map<string, Promise<unknown>>()
 export async function generate<T>(
   id: number,
@@ -11,7 +11,7 @@ export async function generate<T>(
   max = 1200,
 ): Promise<T> {
   const input = JSON.stringify(data)
-  const version = hash(model + prompt + input)
+  const version = hash(outputLanguage + model + prompt + input)
   const existing = one<{ value: string }>(
     'select value from analysis_cache where story=? and kind=? and version=?',
     id,

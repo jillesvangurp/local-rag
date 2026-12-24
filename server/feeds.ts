@@ -1,4 +1,6 @@
+import { linkedProfile } from './profiles.ts'
 import { references } from './links.ts'
+import { markupLinks, postLink, type PostLink } from './post-links.ts'
 import { sectionGenre } from './genre.ts'
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
@@ -6,6 +8,7 @@ import { XMLParser } from 'fast-xml-parser'
 import { download, web, type RequestPolicy } from './net.ts'
 
 export type Entry = {
+  postLinks?: PostLink[]
   section?: string
   sections?: string
   author?: string
@@ -15,11 +18,14 @@ export type Entry = {
   title: string
   url: string
   excerpt: string
+  guid?: string
+  feedSummary?: string
   image: string
   published: number
+  undated?: boolean
   media: string
 }
-type Feed = { name: string; kind: string; url: string; entries: Entry[] }
+export type Feed = { name: string; kind: string; url: string; site: string; entries: Entry[] }
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim()
 const plain = (s: string) => clean(JSDOM.fragment(String(s || '')).textContent || '')
 const list = (v: any): any[] => (v == null ? [] : Array.isArray(v) ? v : [v])
@@ -41,7 +47,7 @@ function unescapeXml(v: string) {
 }
 function timestamp(v: string) {
   const t = Date.parse(v)
-  return t > 0 ? Math.min(t, Date.now()) : Date.now()
+  return t > 0 ? { published: Math.min(t, Date.now()) } : { published: Date.now(), undated: true }
 }
 // YouTube normally uses /shorts/ even when the creator never tags the clip.
 // Watch and share URLs can also carry an explicit creator-supplied Shorts tag.
@@ -60,6 +66,17 @@ function coordinates(item: Record<string, unknown>) {
   if (parts.length !== 2 || !parts.every((v) => v.trim() && Number.isFinite(Number(v)))) return ''
   const [lat, lng] = parts.map(Number)
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? lat + ',' + lng : ''
+}
+
+function feedText(html: string, social = false) {
+  const body = JSDOM.fragment(unescapeXml(html))
+  body.querySelectorAll('script,style').forEach((e) => e.remove())
+  body.querySelectorAll('p,br,li,h1,h2,h3').forEach((e) => e.after(' '))
+  return {
+    text: clean(body.textContent || ''),
+    image: body.querySelector('img')?.getAttribute('src'),
+    links: social ? markupLinks(body) : undefined,
+  }
 }
 
 export function parseFeed(xml: string, url: string): Feed {
@@ -87,20 +104,17 @@ export function parseFeed(xml: string, url: string): Feed {
     const href = web(raw, url)
     if (!href || href === url || isYouTubeShort(href)) continue
     const media = item['media:group'] || item
-    const desc = unescapeXml(
-      val(
-        item['content:encoded'] ||
-          item.content ||
-          item.description ||
-          item.summary ||
-          media['media:description'],
-      ),
-    )
-    const body = JSDOM.fragment(desc)
-    body.querySelectorAll('script,style').forEach((e) => e.remove())
-    body.querySelectorAll('p,br,li,h1,h2,h3').forEach((e) => e.after(' '))
-    const excerpt = clean(body.textContent || '').slice(0, 12000)
-    const title = plain(unescapeXml(val(item.title))) || excerpt.slice(0, 108)
+    const summary = val(item.summary) || val(item.description) || val(media['media:description'])
+    const content = val(item['content:encoded']) || val(item.content)
+    const social = kind === 'Mastodon' || kind === 'Bluesky'
+    const body = feedText(content || summary, social)
+    const short = content && summary && content !== summary ? feedText(summary, social) : undefined
+    const excerpt = (body.text || short?.text || '').slice(0, 12000)
+    const feedSummary = short?.text && short.text !== excerpt ? short.text.slice(0, 1400) : ''
+    const title =
+      plain(unescapeXml(val(item.title))) ||
+      excerpt.slice(0, 108) ||
+      (kind === 'Bluesky' ? 'Media post' : '')
     if (!title || isYouTubeShort(href, title, excerpt)) continue
     const attachments = [
       ...list(media['media:content']),
@@ -111,7 +125,7 @@ export function parseFeed(xml: string, url: string): Feed {
     const img = [...list(media['media:thumbnail']), ...attachments].find(
       (a) => a?.['@url'] && (/image/.test(a['@type']) || !a['@type']),
     )
-    const src = img?.['@url'] || body.querySelector('img')?.getAttribute('src')
+    const src = img?.['@url'] || body.image || short?.image
     const sections = list(item.category).map((v) => unescapeXml(val(v?.['@term'] || v)))
     const author = list(item.author || item['dc:creator'])[0]
     entries.push({
@@ -127,12 +141,31 @@ export function parseFeed(xml: string, url: string): Feed {
       title: title.slice(0, 400),
       url: href,
       excerpt,
+      ...(social && { postLinks: [...body.links!, ...(short?.links || [])] }),
+      ...(kind === 'Bluesky' && { guid: val(item.guid) }),
+      feedSummary,
       image: src ? web(unescapeXml(src), href) : '',
       media: youtube ? href : av ? web(unescapeXml(av['@url'] || av['@href']), href) : '',
-      published: timestamp(val(item.published || item.pubDate || item.updated || item['dc:date'])),
+      ...timestamp(val(item.published || item.pubDate || item.updated || item['dc:date'])),
     })
   }
-  return { kind, name: plain(unescapeXml(val(c.title))) || new URL(url).hostname, url, entries }
+  const home = list(c.link).find((l) => !l['@rel'] || l['@rel'] === 'alternate')
+  const site = web(unescapeXml(val(home?.['@href'] || home)), url)
+  const fallback = new URL(url)
+  if (mastodon) fallback.pathname = fallback.pathname.replace(/\.rss$/, '')
+  if (kind === 'Bluesky') fallback.pathname = fallback.pathname.replace(/\/rss$/, '')
+  return {
+    kind,
+    name: plain(unescapeXml(val(c.title))) || new URL(url).hostname,
+    url,
+    entries,
+    site:
+      site && site !== url
+        ? site
+        : mastodon || kind === 'Bluesky'
+          ? fallback.origin + fallback.pathname
+          : fallback.origin,
+  }
 }
 
 export function htmlFeed(document: Document, url: string, selector?: string): Feed {
@@ -164,13 +197,13 @@ export function htmlFeed(document: Document, url: string, selector?: string): Fe
       excerpt: clean(parent.querySelector('p')?.textContent || ''),
       image: img ? web(img, href) : '',
       media: '',
-      published: timestamp(parent.querySelector('time')?.getAttribute('datetime') || ''),
+      ...timestamp(parent.querySelector('time')?.getAttribute('datetime') || ''),
     })
     if (entries.length >= 60) break
   }
   if (!entries.length)
     throw Error('No articles found. Try a feed, section URL or CSS selector for article links.')
-  return { name: document.title || new URL(url).hostname, url, kind: 'Website', entries }
+  return { name: document.title || new URL(url).hostname, url, site: url, kind: 'Website', entries }
 }
 
 export function sourceURL(input: string) {
@@ -219,7 +252,8 @@ export async function fetchFeed(
     for (const status of statuses) {
       const item = status.reblog || status
       const href = web(item.url || item.uri)
-      const excerpt = plain(item.content)
+      const body = JSDOM.fragment(item.content || '')
+      const excerpt = clean(body.textContent || '')
       const attachment = item.media_attachments?.[0]
       const title = item.spoiler_text || excerpt.slice(0, 108) || attachment?.description || 'Media post'
       if (href)
@@ -227,7 +261,8 @@ export async function fetchFeed(
           title,
           url: href,
           excerpt,
-          published: timestamp(status.created_at),
+          postLinks: [...postLink(item.card?.url, item.card?.title), ...markupLinks(body)],
+          ...timestamp(status.created_at),
           image: web(attachment?.preview_url || ''),
           media: web(attachment?.url || ''),
         })
@@ -237,6 +272,7 @@ export async function fetchFeed(
       url,
       entries,
       name: statuses[0]?.account?.acct || new URL(url).hostname,
+      site: web(statuses[0]?.account?.url) || new URL(url).origin,
       kind: 'Mastodon',
     }
   }
@@ -270,7 +306,9 @@ export async function extract(input: string) {
   const image = document
     .querySelector('meta[property="og:image"],meta[name="twitter:image"]')
     ?.getAttribute('content')
-  const citations = references(document, url).filter((l) => l.kind !== 'Reference')
+  const citations = references(document, url).filter(
+    (l) => l.kind !== 'Reference' || linkedProfile(l.url, l.label),
+  )
   const parsed = new Readability(document, { maxElemsToParse: 50000 }).parse()
   if (!parsed) throw Error('No readable text')
   const fragment = JSDOM.fragment(parsed.content || '')

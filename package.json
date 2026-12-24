@@ -1,5 +1,5 @@
 {
-  "name": "news-agent",
+  "name": "local-rag",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -15,6 +15,7 @@
     "test:browser": "node test/browser.ts",
     "local": "bash scripts/models.sh run",
     "mcp:config": "node scripts/config.ts",
+    "retag": "node scripts/retag.ts",
     "import": "node scripts/import.ts",
     "firefox:build": "bash macos/build.sh",
     "media:setup": "bash scripts/media.sh",

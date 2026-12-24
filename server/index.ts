@@ -1,17 +1,21 @@
+import { gallery } from './bluesky.ts'
 import { card, current } from './rank.ts'
-import { activity, opml, maintain, snapshot, prepareOffline } from './library.ts'
+import { activity, opml, maintain, prepareOffline } from './library.ts'
 import { prepareMorning } from './desk.ts'
 import { nextVideo, audioFile } from './media.ts'
 import express from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { execute, mcp, chat } from './tools.ts'
-import { work } from './ai.ts'
-import { startRefresh, refreshStatus } from './refresh.ts'
-import { prune, refresh, story, source, all, run, one } from './db.ts'
+import { learningStatus, changeLearning, learn, explain, correct, examples } from './learning.ts'
+import { modelSettings } from './models.ts'
+import { work, locateNewsrooms, modelsIdle } from './ai.ts'
+import { scheduledRefresh, startRefresh, refreshStatus, syncStatus } from './refresh.ts'
+import { prune, story, source, all, run, one } from './db.ts'
 import { historySettings, syncHistory } from './history.ts'
 import { download } from './net.ts'
 import { fileURLToPath } from 'node:url'
+import { syncDashboard, syncHistoryForSource } from './sync-dashboard.ts'
 import { readerPort } from './port.ts'
 
 const port = Number(readerPort)
@@ -58,11 +62,29 @@ app.post('/mcp', async (req, res) => {
 app.all('/mcp', (_, res) => {
   res.status(405).set('Allow', 'POST').end()
 })
-app.post('/api/refresh', (_, res) => {
-  res.status(202).json(startRefresh())
+const sinceStory = z.coerce.number().int().nonnegative().optional()
+app.post('/api/refresh', (req, res) => {
+  const { mode, since } = z
+    .object({ mode: z.enum(['due', 'all']).default('all'), since: sinceStory })
+    .parse(req.body)
+  startRefresh(mode)
+  res.status(202).json(syncStatus(since))
 })
-app.get('/api/refresh', (_, res) => {
-  res.set('Cache-Control', 'no-store').json(refreshStatus())
+app.get('/api/refresh', (req, res) => {
+  res.set('Cache-Control', 'no-store').json(syncStatus(sinceStory.parse(req.query.since)))
+})
+app.get('/api/sync-dashboard', (req, res) => {
+  const hours = z.enum(['1', '24', '168', '720']).parse(req.query.hours)
+  res.set('Cache-Control', 'no-store').json(syncDashboard(Number(hours)))
+})
+app.get('/api/sync-dashboard/:id', (req, res) => {
+  res
+    .set('Cache-Control', 'no-store')
+    .json(syncHistoryForSource(z.coerce.number().int().positive().parse(req.params.id)))
+})
+app.post('/api/estimate-newsrooms', async (_, res) => {
+  await locateNewsrooms()
+  res.json({ ok: true })
 })
 app.post('/api/map-labels', async (req, res) => {
   const { bounds } = z.object({ bounds: z.array(z.number()).length(4) }).parse(req.body)
@@ -77,6 +99,28 @@ app.post('/api/tool/:name', async (req, res) => {
   res.json(output)
   if (!process.env.READER_NO_WORKERS && ['topic', 'follow', 'refresh'].includes(req.params.name))
     void work()
+})
+app.get('/api/learning', (_, res) => {
+  res.json(learningStatus())
+})
+app.post('/api/learning', async (req, res) => {
+  res.json(await changeLearning(req.body))
+})
+app.post('/api/learning/correct', (req, res) => {
+  res.json(correct(req.body))
+})
+app.get('/api/learning/story/:id', (req, res) => {
+  res.json(explain(Number(req.params.id)))
+})
+app.get('/api/learning/rule/:id', (req, res) => {
+  res.json(examples(Number(req.params.id)))
+})
+app.get('/api/models', async (_, res) => {
+  res.set('Cache-Control', 'no-store').json(await modelSettings())
+})
+app.post('/api/models', async (req, res) => {
+  res.json(await modelSettings(req.body))
+  if (!process.env.READER_NO_WORKERS) void work()
 })
 app.post('/api/chat', async (req, res) => {
   res.json(await chat(req.body))
@@ -126,9 +170,8 @@ app.get('/api/offline', (_, res) => {
   )
 })
 app.get('/api/export.opml', (_, res) =>
-  res.attachment('news-agent.opml').type('application/xml').send(opml()),
+  res.attachment('local-rag.opml').type('application/xml').send(opml()),
 )
-app.post('/api/backup', async (_, res) => res.json({ file: await snapshot() }))
 app.post('/api/activity', (req, res) => {
   const a = z
     .object({ id: z.number().int().positive(), seconds: z.number().int().min(1).max(60) })
@@ -162,19 +205,30 @@ app.get('/audio/:id', async (req, res) => {
   }
   res.send(audio)
 })
-app.get(['/image/:id', '/icon/:id'], async (req, res) => {
+app.get(['/image/:id', '/image/:id/:part', '/icon/:id'], async (req, res) => {
   const id = Number(req.params.id)
   try {
     const icon = req.path.startsWith('/icon')
+    const part = req.params.part
     const stored =
       !icon &&
+      !part &&
       one<{ mime: string; image: Uint8Array }>('select mime,image from offline_images where story=?', id)
     if (stored) {
       res.type(stored.mime).send(Buffer.from(stored.image))
       return
     }
-    const s = icon ? source(id) : undefined
-    const url = icon ? (s ? new URL('/favicon.ico', s.site).href : '') : story(id)?.image
+    let url
+    if (icon) {
+      const s = source(id)
+      if (s) url = new URL('/favicon.ico', s.site).href
+    } else {
+      const s = story(id)
+      if (s && part) {
+        const images = gallery(s.gallery)
+        url = part === 'thumb' ? images[0]?.thumb : images[Number(part)]?.fullsize
+      } else url = s?.image
+    }
     if (!url) throw Error()
     const page = await download(url)
     const type = page.headers['content-type']?.split(';')[0] || ''
@@ -197,8 +251,8 @@ async function tick() {
   if (syncing || refreshStatus().running) return
   syncing = true
   try {
-    await refresh()
-    await work()
+    await scheduledRefresh()
+    void work()
     await prepareMorning().catch((e) => console.warn('Edition:', e.message))
     await nextVideo().catch((e) => console.warn('Media:', e.message))
   } catch (e) {
@@ -208,10 +262,14 @@ async function tick() {
   }
 }
 app.listen(port, '127.0.0.1', () => {
-  console.log('News Agent http://127.0.0.1:' + port)
+  console.log('Local Rag http://127.0.0.1:' + port)
   prune()
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {
+    setInterval(() => {
+      if (!syncing && !refreshStatus().running && modelsIdle())
+        void learn().catch((e) => console.warn('Learning:', e.message))
+    }, 60000).unref()
     const upkeep = () => void maintain().catch((e) => console.warn('Maintenance:', e.message))
     upkeep()
     setInterval(upkeep, 3600000).unref()

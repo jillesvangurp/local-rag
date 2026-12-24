@@ -112,8 +112,8 @@ test('evidence checks remove unsupported citations and forecasts, cache grades a
       accuracy: 75,
       why: 'Test',
     },
-    { Dutch: 'Een trein in 2127' },
-    { Dutch: 'Een trein in 2027' },
+    { English: 'A train in 2127' },
+    { English: 'A train in 2027' },
   ]
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ message: { content: JSON.stringify(responses.shift()) } }),
@@ -124,7 +124,7 @@ test('evidence checks remove unsupported citations and forecasts, cache grades a
   await assess(1)
   await assess(1)
   assert.equal(details(1).grades.evidence, 84)
-  assert.equal((await translate(1, 'Dutch', 'headline')).text, 'Een trein in 2027')
+  assert.equal((await translate(1, 'English', 'headline')).text, 'A train in 2027')
   assert.equal(responses.length, 0)
 })
 test('podcast enclosure, duration, transcript timing and resumed playback', async () => {

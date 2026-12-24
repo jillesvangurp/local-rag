@@ -70,6 +70,7 @@ export function changeTag(filter: Filter, tag: string, mode: 'include' | 'exclud
   return { ...filter, tags, excludeTags }
 }
 export function TagFilter({
+  aggregate = false,
   filter,
   go,
   tags,
@@ -77,6 +78,7 @@ export function TagFilter({
   filter: Filter
   go: (f: Filter) => void
   tags: Library['tags']
+  aggregate?: boolean
 }) {
   const [expanded, toggle] = useState(false)
   const [query, search] = useState('')
@@ -84,9 +86,10 @@ export function TagFilter({
   const [level, setLevel] = useState(filter.minPriority || 1)
   useEffect(() => setLevel(filter.minPriority || 1), [filter.minPriority])
   const active = [...(filter.tags || []), ...(filter.excludeTags || [])]
+  const term = query.trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ').toLowerCase()
   const matches = tags
-    .filter((t) => !active.includes(t.name) && t.name.includes(query.toLowerCase().trim()))
-    .slice(0, expanded ? 18 : 4)
+    .filter((t) => !active.includes(t.name) && t.name.includes(term))
+    .slice(0, expanded ? 18 : aggregate ? 8 : 4)
   function add(tag: string, negative = false) {
     if (!tag) return
     go(changeTag(filter, tag, negative ? 'exclude' : 'include'))
@@ -95,9 +98,16 @@ export function TagFilter({
   return (
     <div className="facets">
       <div className="tagline">
-        <button className="filter-toggle" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
+        <button
+          className="filter-toggle"
+          aria-expanded={expanded}
+          onClick={() => {
+            toggle(!expanded)
+            search('')
+          }}
+        >
           <SlidersHorizontal />
-          Filters
+          {aggregate ? 'Tags' : 'Filters'}
         </button>
         {active.map((t) => (
           <button
@@ -113,17 +123,12 @@ export function TagFilter({
         {!expanded &&
           matches.map((t) => (
             <button key={t.name} className="token hint" onClick={() => add(t.name)}>
-              #{t.name}
+              #{t.name} {aggregate && <small>{t.count}</small>}
             </button>
           ))}
-        {(active.length > 0 || (!fixed && level > 1)) && (
-          <button
-            className="clear"
-            onClick={() =>
-              go({ ...filter, tags: [], excludeTags: [], minPriority: fixed ? filter.minPriority : 1 })
-            }
-          >
-            Clear filters
+        {active.length > 0 && (
+          <button className="clear" onClick={() => go({ ...filter, tags: [], excludeTags: [] })}>
+            Clear tags
           </button>
         )}
       </div>
@@ -132,30 +137,32 @@ export function TagFilter({
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              add(query.toLowerCase().trim() || matches[0]?.name)
+              add(term)
             }}
           >
             <Tags />
             <input
               aria-label="Filter by tag"
+              maxLength={64}
               placeholder="Find or enter a tag"
               value={query}
               onChange={(e) => search(e.target.value)}
             />
-            <button className="token chosen" type="submit">
+            <button className="token chosen" type="submit" disabled={!term}>
               Include
             </button>
             <button
               type="button"
               className="token negative"
-              onClick={() => add(query.toLowerCase().trim() || matches[0]?.name, true)}
+              disabled={!term}
+              onClick={() => add(term, true)}
             >
               Exclude
             </button>
           </form>
-          {!fixed && (
+          {!fixed && !aggregate && (
             <label>
-              Minimum priority <b>{level}</b>
+              Minimum source priority <b>{level}</b>
               <input
                 aria-label="Minimum source priority slider"
                 type="range"
@@ -169,6 +176,7 @@ export function TagFilter({
             </label>
           )}
           <div className="tagline">
+            <small>Match all included tags. Use − to exclude a tag.</small>
             {matches.map((t) => (
               <div key={t.name} className="token">
                 <button onClick={() => add(t.name)}>

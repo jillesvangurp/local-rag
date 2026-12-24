@@ -1,3 +1,5 @@
+import { Learning } from './learning.tsx'
+import { FeedPreview } from './discover.tsx'
 import { RichText, groups } from './controls.tsx'
 import { SourceRefresh } from './refresh.tsx'
 import React, { useEffect, useRef, useState } from 'react'
@@ -22,6 +24,7 @@ import {
   type Publisher,
   types,
   type Library,
+  type ModelSettings,
   type History,
   type Card,
   age,
@@ -112,6 +115,15 @@ export function Follow({
 }) {
   const [busy, set] = useState(false)
   const [category, setCategory] = useState('auto')
+  const [address, setAddress] = useState(url)
+  const [selector, setSelector] = useState('')
+  const [preview, showPreview] = useState(!!url)
+  function previewOnEnter(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      showPreview(!!address.trim())
+    }
+  }
   return (
     <form
       onSubmit={async (e) => {
@@ -129,20 +141,40 @@ export function Follow({
         }
       }}
     >
-      <label>
-        Website, feed or profile
-        <input
-          required
-          autoFocus
-          name="url"
-          defaultValue={url}
-          placeholder="example.com or @name@server"
-        />
-      </label>
-      <p>
-        Paste a site, RSS or Atom feed, Mastodon or Bluesky profile, YouTube channel or playlist. For
-        sites without a feed, News Agent follows article links.
-      </p>
+      <div className="preview-address inline">
+        <label>
+          Website, feed or profile
+          <input
+            required
+            autoFocus={!url}
+            name="url"
+            value={address}
+            maxLength={2048}
+            onChange={(e) => {
+              setAddress(e.target.value)
+              showPreview(false)
+            }}
+            onKeyDown={previewOnEnter}
+            placeholder="example.com or @name@server"
+          />
+        </label>
+        <button
+          type="button"
+          className="outline"
+          disabled={!address.trim() || busy}
+          onClick={() => showPreview(!preview)}
+        >
+          {preview ? 'Hide preview' : 'Preview'}
+        </button>
+      </div>
+      {preview ? (
+        <FeedPreview url={address.trim()} selector={selector} />
+      ) : (
+        <p>
+          Paste a site, RSS or Atom feed, Mastodon or Bluesky profile, YouTube channel or playlist. For
+          sites without a feed, Local Rag follows article links.
+        </p>
+      )}
       <div className="pair">
         <label>
           Priority
@@ -178,7 +210,17 @@ export function Follow({
         <summary>Custom link selector</summary>
         <label>
           CSS selector for article links
-          <input name="selector" placeholder="main article h2 a" />
+          <input
+            name="selector"
+            placeholder="main article h2 a"
+            maxLength={250}
+            value={selector}
+            onChange={(e) => {
+              setSelector(e.target.value)
+              showPreview(false)
+            }}
+            onKeyDown={previewOnEnter}
+          />
         </label>
       </details>
       <button className="primary" disabled={busy}>
@@ -294,6 +336,7 @@ export function Sources({
   initial,
 }: {
   lib: Library
+  model?: string
   initial: string
   reload: () => void
   refreshing: boolean
@@ -394,12 +437,123 @@ export function Sources({
             >
               <Trash2 />
             </button>
-            <SourceRefresh compact source={s} refreshing={refreshing} reload={reload} />
+            <SourceRefresh compact change={change} source={s} refreshing={refreshing} reload={reload} />
             {s.error && <p className="error">{s.error}</p>}
           </div>
         ))}
       </div>
     </>
+  )
+}
+const modelRoles = [
+  ['chatModel', 'Chat and tools'],
+  ['model', 'Summaries and analysis'],
+  ['decisionModel', 'Classification and tags'],
+  ['encoder', 'Search embeddings'],
+] as const
+function LocalModels({ lib, reload }: { lib: Library; reload: () => void }) {
+  const [data, setData] = useState<ModelSettings>()
+  const [choice, choose] = useState<ModelSettings['selected']>(lib.ai)
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  const [saved, setSaved] = useState(false)
+  async function load(save = false) {
+    setBusy(true)
+    fail('')
+    setSaved(false)
+    try {
+      const result = await request<ModelSettings>('models', save ? choice : undefined)
+      setData(result)
+      choose(result.selected)
+      setSaved(save)
+      reload()
+    } catch (e) {
+      fail(
+        save && e instanceof Error
+          ? e.message
+          : 'Could not list local models. Check that Ollama is running.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    void load()
+  }, [])
+  const dirty = modelRoles.some(([role]) => choice[role] !== data?.selected[role])
+  return (
+    <div className="model-settings">
+      <h3>Local models</h3>
+      {modelRoles.map(([role, label]) => {
+        const options =
+          data?.options.filter((m) =>
+            role === 'encoder' ? m.embedding : role === 'decisionModel' ? m.decision : m.completion,
+          ) || []
+        const current = options.find(
+          (m) => m.name === choice[role] || m.name === choice[role] + ':latest',
+        )
+        return (
+          <label key={role}>
+            {label}
+            <select
+              aria-label={label}
+              disabled={busy || (!options.length && role !== 'decisionModel')}
+              value={current?.name || choice[role]}
+              onChange={(e) => {
+                choose({ ...choice, [role]: e.target.value })
+                setSaved(false)
+              }}
+            >
+              {role === 'decisionModel' && <option value="">Off · Feed rules only</option>}
+              {!current && choice[role] && (
+                <option disabled value={choice[role]}>
+                  {choice[role]}
+                  {data ? ' · Unavailable' : ''}
+                </option>
+              )}
+              {options.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {m.name} · {(m.size / 1e9).toFixed(1)} GB on disk
+                </option>
+              ))}
+            </select>
+          </label>
+        )
+      })}
+      <p>
+        Chat, TL;DR and research run on request. Generated answers are in English. Configure background
+        reviews under Learning.
+      </p>
+      <small>
+        {lib.ai.chat ? 'Chat ready' : 'Chat offline'} ·{' '}
+        {lib.ai.decisions ? 'Classifier ready' : 'Feed rules only'} · {lib.embedded} of {lib.total}{' '}
+        indexed
+      </small>
+      {data && choice.encoder !== data.selected.encoder && (
+        <p>
+          Changing embeddings rebuilds the search index in the background. Keyword search stays
+          available.
+        </p>
+      )}
+      {choice.chatModel !== choice.model && (
+        <p>
+          Ollama may keep both models in memory. Choose the same one for chat and analysis to save RAM.
+        </p>
+      )}
+      <div className="inline">
+        <button className="primary" disabled={busy || !data || !dirty} onClick={() => load(true)}>
+          Save models
+        </button>
+        <button className="outline" disabled={busy} onClick={() => load()}>
+          Refresh list
+        </button>
+        {saved && <small role="status">Saved</small>}
+      </div>
+      <small>
+        Install another model with <code>ollama pull &lt;model&gt;</code>, then refresh the list.
+      </small>
+      {(error || lib.ai.error) && <p className="error">{error || lib.ai.error}</p>}
+    </div>
   )
 }
 export function Settings({ lib, reload }: { lib: Library; reload: () => void }) {
@@ -422,16 +576,11 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
   }, [])
   return (
     <div className="prefs">
-      <h3>Local models</h3>
-      <p>
-        {lib.ai.model} · {lib.ai.chat ? 'Ready' : 'Offline'} · {lib.analyzed} stories analyzed
-        <br />
-        {lib.ai.encoder} · {lib.embedded} of {lib.total} indexed
-      </p>
-      {lib.ai.error && <p className="error">{lib.ai.error}</p>}
+      <LocalModels lib={lib} reload={reload} />
+      <Learning key={lib.ai.decisionModel + lib.ai.model} />
       <h3>Firefox history</h3>
       <p>
-        Hide links you’ve already visited. News Agent keeps only a match flag on each story. Your history
+        Hide links you’ve already visited. Local Rag keeps only a match flag on each story. Your history
         stays on this device.
       </p>
       {h && h.profile === h.picker && <p>Selected Firefox folder · Checking every 15 minutes</p>}
@@ -472,7 +621,7 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
         !h.profiles.length && (
           <p>
             No accessible profile. Set <code>READER_FIREFOX_PROFILES</code> to the directory containing
-            your Firefox profiles and restart News Agent.
+            your Firefox profiles and restart Local Rag.
           </p>
         )
       )}
@@ -523,12 +672,14 @@ type Message = {
   used?: string[]
 }
 export function Chat({
+  model,
   initial,
   item,
   close,
   open,
   reload,
 }: {
+  model?: string
   initial: string
   item?: Card
   close: () => void
@@ -560,7 +711,7 @@ export function Chat({
         {
           role: 'assistant',
           content:
-            'Qwen could not complete this request. Check the local model in Settings or try a shorter question.',
+            'The assistant could not complete this request. Check the local model in Settings or try a shorter question.',
         },
       ])
     } finally {
@@ -588,7 +739,7 @@ export function Chat({
       <aside className="chat" onClick={(e) => e.stopPropagation()}>
         <header>
           <h2>
-            <Sparkles /> Ask Qwen
+            <Sparkles /> Ask AI
           </h2>
           <button className="icon" aria-label="Close chat" onClick={close}>
             <X />
@@ -667,7 +818,7 @@ export function Chat({
             <ArrowUp />
           </button>
         </form>
-        <small>Local Qwen · Check important details against the source</small>
+        <small>{model || 'Local AI'} · Check important details against the source</small>
       </aside>
     </div>
   )

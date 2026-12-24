@@ -1,18 +1,9 @@
 import { useEffect, useState } from 'react'
-import {
-  ArrowUpRight,
-  BookOpen,
-  Check,
-  ChevronDown,
-  LoaderCircle,
-  Plus,
-  Search,
-  Sparkles,
-  UserRoundPlus,
-} from 'lucide-react'
+import { ArrowUpRight, BookOpen, ChevronDown, LoaderCircle, Plus, Search, Sparkles } from 'lucide-react'
 import type { People, Explore } from '../server/insights.ts'
 import { tool, type Card, type Article, type Library, type Filter } from './client.ts'
 import { RichText, TagEditor } from './controls.tsx'
+import { SocialProfiles } from './profiles.tsx'
 import { Priority, SourceGroup } from './panels.tsx'
 
 export function Tldr({ id }: { id: number }) {
@@ -41,7 +32,7 @@ export function Tldr({ id }: { id: number }) {
     <div className="tldr">
       <button className="ai-trigger" disabled={busy} onClick={load} aria-expanded={visible}>
         {busy ? <LoaderCircle className="spin" /> : <Sparkles />}
-        {busy ? 'Summarizing…' : 'Qwen TL;DR'}
+        {busy ? 'Summarizing…' : 'TL;DR'}
         {text && <ChevronDown />}
       </button>
       {visible && <RichText text={text} />}
@@ -83,7 +74,7 @@ export function Research({
   const publisher = lib.sources.find((s) => s.id === item.source)
   const ready = !!article
   useEffect(() => {
-    if (!ready) return
+    if (!ready || !retry) return
     let active = true
     setFailure([])
     if (!people)
@@ -111,19 +102,6 @@ export function Research({
     }
   }, [item.id, ready, retry])
   const search = (q: string) => go({ query: q, view: 'all', minPriority: 1 })
-  function track(name: string) {
-    const followed = lib.topics.some((t) => t.name.toLowerCase() === name.toLowerCase())
-    return (
-      <button
-        className="tracking"
-        title={followed ? 'Stop following ' + name : 'Follow mentions of ' + name}
-        onClick={() => change('topic', { name, action: followed ? 'remove' : 'track' })}
-      >
-        {followed ? <Check /> : <UserRoundPlus />}
-        {followed ? 'Following' : 'Follow'}
-      </button>
-    )
-  }
   function entity(name: string, person = false) {
     return (
       <div className="entity" key={name}>
@@ -146,7 +124,7 @@ export function Research({
         <button className="tracking" onClick={() => entityPage(name)}>
           Explore
         </button>
-        {person && track(name)}
+        {person && <SocialProfiles name={name} linked={people?.profiles?.[name]} />}
       </div>
     )
   }
@@ -201,9 +179,14 @@ export function Research({
       <section className="analysis">
         <h3>
           <Sparkles />
-          Qwen research
+          AI research
         </h3>
-        {(!people || !explore) && !failure.length && (
+        {!retry && (
+          <button className="outline" onClick={() => again(1)}>
+            Find people and follow-ups
+          </button>
+        )}
+        {!!retry && (!people || !explore) && !failure.length && (
           <p role="status">
             <LoaderCircle className="spin" />
             {!ready
@@ -220,8 +203,8 @@ export function Research({
         )}
         {people && !!people.people.length && (
           <>
-            <h4>People to follow</h4>
-            <p>Follow mentions in your library.</p>
+            <h4>People</h4>
+            <p>Open a profile to follow someone on Bluesky or Mastodon.</p>
             {people.people.map((n) => entity(n, true))}
           </>
         )}
@@ -303,7 +286,7 @@ export function Research({
                 .filter((p) => p.id === s.id)
                 .map((p) => (
                   <small className="why" key={p.reason}>
-                    Qwen · {p.reason}
+                    AI · {p.reason}
                   </small>
                 ))}
             </button>

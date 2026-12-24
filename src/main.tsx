@@ -1,11 +1,16 @@
+import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
+import { DiscoverSources } from './discover.tsx'
+import { pushEntry, readEntry, replaceEntry, useReaderScroll, type Destination } from './navigation.ts'
 import { Offline, syncOffline } from './offline.tsx'
+import { SharedLinks } from './shared.tsx'
 import { DeskPage, pages, ExtraFilters, DiscoverMore, type Nav, type Place } from './desk.tsx'
 import { ArticleExtras, Player, clock } from './article.tsx'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   MapPin,
+  Link2,
   Map as MapIcon,
   Sparkles,
   Search,
@@ -27,6 +32,8 @@ import {
   RefreshCw,
   Rows3,
   LayoutList,
+  LayoutGrid,
+  Activity,
   Inbox,
   Layers,
   ChevronDown,
@@ -62,7 +69,7 @@ import {
   newsSections,
   age,
 } from './client.ts'
-import { RefreshAll, SourceRefresh } from './refresh.tsx'
+import { SyncControls, SourceRefresh } from './refresh.tsx'
 import {
   Chat,
   Dialog,
@@ -73,7 +80,22 @@ import {
   Priority,
   SourceGroup,
 } from './panels.tsx'
-const NewsMap = lazy(() => import('./news-map.tsx'))
+function MapLoadError() {
+  return (
+    <div className="empty" role="alert">
+      <MapIcon />
+      <p>News Map couldn’t load. Reload the reader to try again.</p>
+      <button className="outline" onClick={() => location.reload()}>
+        <RefreshCw />
+        Reload reader
+      </button>
+    </div>
+  )
+}
+// An open tab can still request the previous build's map bundle. Reloading
+// fetches the current asset URLs and clears the browser's failed import.
+const SyncDashboard = lazy(() => import('./sync-dashboard.tsx'))
+const NewsMap = lazy(() => import('./news-map.tsx').catch(() => ({ default: MapLoadError })))
 const nav = [
   ['all', 'All stories', Layers],
   ['home', 'For you', Newspaper],
@@ -86,17 +108,23 @@ const nav = [
 ] as const
 const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard, Headphones]
 const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
-type Suggestion = { name: string; url: string; via: string; independent?: boolean }
 function Photo({ s }: { s: Card }) {
   const [failed, bad] = useState(false)
   if (!s.image || failed) return null
   return (
     <div className="photo">
-      <img alt="" src={'/image/' + s.id} loading="lazy" onError={() => bad(true)} />
+      <img
+        alt={s.imageAlts?.[0] || ''}
+        src={'/image/' + s.id + (s.imageAlts ? '/thumb' : '')}
+        loading="lazy"
+        onError={() => bad(true)}
+      />
+      {s.imageAlts && s.imageAlts.length > 1 && <span>{s.imageAlts.length} images</span>}
       {s.media && <PlayCircle />}
     </div>
   )
 }
+const readingLabels = { lead: 'Read first', read: 'Read', skim: 'Skim', avoid: 'Low interest' }
 function Byline({ s }: { s: Card }) {
   return (
     <div className="by">
@@ -114,12 +142,13 @@ function Byline({ s }: { s: Card }) {
       <time title={new Date(s.published).toLocaleString()}>{age(s.published)}</time>
       {s.visited && <span>· Firefox</span>}
       {s.skipped && <span>· Skipped</span>}
-      {s.read && !s.visited && <Check size={14} />}
+      {s.read && !s.visited && <Check aria-label="Already read" size={14} />}
     </div>
   )
 }
+const explore = (f: Filter) => f.view === 'all' && !f.query && !f.source
 async function firstPage(filter: Filter) {
-  const page = await tool<Page>('browse', filter)
+  const page = await tool<Page>('browse', explore(filter) ? { ...filter, aggregate: true } : filter)
   if (page.stories.length || filter.view !== 'quiet') return page
   // Leave the unfiltered inbox empty when the reader has caught up.
   const filtered =
@@ -141,27 +170,19 @@ async function firstPage(filter: Filter) {
 
 function App() {
   const [offline, disconnected] = useState(false)
-  const [place, locate] = useState<Place | undefined>(() =>
-    location.hash.startsWith('#clip=')
-      ? { page: pages[4][0] }
-      : location.hash === '#news-map'
-        ? { page: 'News Map' }
-        : undefined,
-  )
+  const [entry, setEntry] = useState(readEntry)
+  const { filter, place, story } = entry
+  useReaderScroll(entry)
   const tail = useRef<HTMLDivElement>(null)
   const [lib, library] = useState<Library>()
-  const [filter, apply] = useState<Filter>({
-    view: 'home',
-    minPriority: Number(localStorage.getItem('minimum')) || 1,
-  })
   const [page, show] = useState<Page & { offset: number; fallback?: Filter }>({
     stories: [],
     more: false,
     offset: 0,
   })
-  const [suggestions, suggest] = useState<Suggestion[]>([])
-  const [query, search] = useState('')
-  const [newCount, setNewCount] = useState(0)
+  const [query, search] = useState(place ? '' : filter.query || '')
+  const [latestStory, setLatestStory] = useState<number>()
+  const [feedRevision, refreshViews] = useState(0)
   const [loading, busy] = useState(true)
   const [paging, setPaging] = useState<'idle' | 'loading' | 'error'>('idle')
   const [msg, toast] = useState('')
@@ -176,15 +197,20 @@ function App() {
   const [current, focusStory] = useState<Card>()
   const [article, read] = useState<Article>()
   const [refreshing, spin] = useState(false)
-  const [compact, layout] = useState(localStorage.getItem('view') === 'compact')
+  const [dense, layout] = useState(localStorage.getItem('view') === 'compact')
+  const [cards, setCards] = useState(localStorage.getItem('allCards') === 'true')
+  const explorer = !place && explore(filter)
+  const grid = explorer && cards
+  const compact = dense && !grid
   const [revision, reload] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
-  const listPosition = useRef(0)
-  const restore = useRef(false)
+  const navigationVersion = useRef(0)
   const selected = lib?.sources.find((s) => s.id === filter.source)
   const home = filter.view === 'home' && !filter.topic && !filter.source && !filter.query
   const paper = place?.page === 'Newspaper'
   const mapping = place?.page === 'News Map'
+  const shared = place?.page === 'Shared links'
+  const discovering = place?.page === 'Discover'
   const [mapStories, mapOrder] = useState<{ id: number }[]>([])
   const manageAreas = () => popup('areas')
   const title =
@@ -201,19 +227,34 @@ function App() {
   const sequence = mapping ? mapStories : paper ? issue.stories : page.stories
   const index = sequence.findIndex((s) => s.id === current?.id)
   const update = () => reload((r) => r + 1)
-  function reset() {
-    read(undefined)
-    focusStory(undefined)
+  function display(next: typeof entry, card?: Card) {
+    navigationVersion.current++
+    setEntry(next)
+    read((old) => (old?.id === next.story ? old : undefined))
+    focusStory((old) => card ?? (old?.id === next.story ? old : undefined))
+    search(next.place ? '' : next.filter.query || '')
     warn('')
-  }
-  function visit(p: Place) {
-    if (p.page === 'News Map') history.replaceState(null, '', '#news-map')
-    else if (location.hash === '#news-map') history.replaceState(null, '', location.pathname)
-    reset()
-    locate(p)
     toggle(false)
     modal('')
-    window.scrollTo(0, 0)
+    talk(false)
+  }
+  useEffect(() => {
+    function restore() {
+      const next = readEntry()
+      if (!next.place && !next.story) busy(true)
+      display(next)
+    }
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
+  function navigate(to: Destination, card?: Card) {
+    const next = pushEntry(entry, to)
+    if (!next.place && !next.story && next.filter !== filter) busy(true)
+    display(next, card)
+    if (next === entry) window.scrollTo(0, 0)
+  }
+  function visit(place: Place) {
+    navigate({ filter, place })
   }
   const navigation: Nav = {
     visit,
@@ -226,17 +267,10 @@ function App() {
     follow: (url) => popup('follow', url),
   }
   function go(f: Filter) {
-    locate(undefined)
-    if (location.hash.startsWith('#clip=') || location.hash === '#news-map')
-      history.replaceState(null, '', location.pathname)
-    restore.current = false
-    reset()
+    if (f.view === 'queue' && !f.oldest) f = { ...f, latest: true }
     const minimum = f.minPriority ?? filter.minPriority ?? 1
     localStorage.setItem('minimum', String(minimum))
-    apply({ ...f, minPriority: minimum })
-    search(f.query || '')
-    toggle(false)
-    window.scrollTo(0, 0)
+    navigate({ filter: { ...f, minPriority: minimum } })
   }
   function filterBy(tag: string, exclude = false) {
     const base = current
@@ -251,31 +285,16 @@ function App() {
     toggle(false)
   }
   useEffect(() => {
+    if (offline) return
     let active = true
     busy(true)
     setPaging('idle')
-    Promise.all([
-      tool<Library>('library', { limit: 5000 }),
-      firstPage(filter),
-      filter.view === 'discover' ? tool<Suggestion[]>('discover_sources') : [],
-    ])
-      .then(([l, p, d]) => {
+    Promise.all([tool<Library>('library', { limit: 5000 }), firstPage(filter)])
+      .then(([l, p]) => {
         if (active) {
           library(l)
-          setNewCount(0)
-          if (
-            filter.view === 'home' &&
-            !filter.latest &&
-            !filter.oldest &&
-            !filter.source &&
-            !filter.topic &&
-            !filter.query
-          ) {
-            const idx = p.stories.slice(0, 4).findIndex((s) => s.image)
-            if (idx > 0) p.stories.unshift(...p.stories.splice(idx, 1))
-          }
+          setLatestStory(l.latestStory)
           show({ ...p, offset: p.stories.length })
-          suggest(d)
         }
       })
       .catch((e) => {
@@ -291,10 +310,10 @@ function App() {
     return () => {
       active = false
     }
-  }, [filter, revision])
+  }, [filter, revision, offline])
   const pagingFailed = paging === 'error'
   useEffect(() => {
-    if (place || current || loading || pagingFailed || !page.more || !tail.current) return
+    if (place || story || loading || pagingFailed || !page.more || !tail.current) return
     let active = true
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -327,21 +346,7 @@ function App() {
       active = false
       observer.disconnect()
     }
-  }, [filter, revision, place, current, loading, pagingFailed, page.more, page.offset, page.fallback])
-  useEffect(() => {
-    if (!lib) return
-    const check = async () => {
-      if (document.visibilityState !== 'visible') return
-      const fresh = await tool<Library>('library', { limit: 5000 }).catch(() => undefined)
-      if (fresh) setNewCount(Math.max(0, fresh.total - lib.total))
-    }
-    const timer = setInterval(check, 60000)
-    document.addEventListener('visibilitychange', check)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', check)
-    }
-  }, [lib?.total])
+  }, [filter, revision, place, story, loading, pagingFailed, page.more, page.offset, page.fallback])
   useEffect(() => {
     document.addEventListener('daybook-history', update)
     function keyboard(e: KeyboardEvent) {
@@ -349,7 +354,7 @@ function App() {
         if (chat) talk(false)
         else if (!dialog) {
           if (side) toggle(false)
-          else if (current) back()
+          else if (story) back()
         }
         return
       }
@@ -366,10 +371,15 @@ function App() {
         searchRef.current?.focus()
       }
       if (e.key === '?') popup('keys')
-      if (place) return
+      if (place || offline) return
       if (current && e.key === 'x') {
         const next = sequence[index + 1]
-        void act(current, 'skip', true).then(() => (next ? open(next.id) : back()))
+        const version = navigationVersion.current
+        void act(current, 'skip', true).then(() => {
+          if (navigationVersion.current !== version) return
+          if (next) void open(next.id)
+          else back()
+        })
         return
       }
       if (current && e.key === 'u') void act(current, 'unread')
@@ -390,14 +400,14 @@ function App() {
     return () => clearTimeout(t)
   }, [msg])
   useEffect(() => {
-    if (!current) return
+    if (!story || offline) return
     let active = true
-    tool<Article>('article', { id: current.id })
+    tool<Article>('article', { id: story })
       .then((a) => {
         if (active) {
           read(a)
           focusStory((old) =>
-            old?.id === a.id ? { ...old, preview: a.preview, minutes: a.minutes } : old,
+            old?.id === a.id ? { ...old, preview: a.preview, minutes: a.minutes } : a,
           )
         }
       })
@@ -407,7 +417,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [current?.id])
+  }, [story, offline])
   async function change(name: string, args: object) {
     try {
       warn('')
@@ -425,6 +435,7 @@ function App() {
     }
   }
   async function act(s: Card, action: string, stay = false) {
+    const version = navigationVersion.current
     try {
       const fresh = await tool<Card>('feedback', { id: s.id, action })
       focusStory((old) =>
@@ -453,8 +464,8 @@ function App() {
         (action === 'read' && !stay) ||
         (action === 'unsave' && filter.view === 'saved')
       ) {
-        if (!stay) reset()
-        update()
+        if (!stay && story === s.id && version === navigationVersion.current) back()
+        else update()
       } else {
         library(await tool<Library>('library', { limit: 5000 }))
       }
@@ -478,7 +489,7 @@ function App() {
     }
   }
   async function open(id: number) {
-    if (!current) listPosition.current = window.scrollY
+    const request = ++navigationVersion.current
     talk(false)
     warn('')
     try {
@@ -486,26 +497,21 @@ function App() {
         (!mapping && (paper ? issue.stories : page.stories).find((s) => s.id === id)) ||
         article?.related.find((s) => s.id === id) ||
         (await tool<Card>('article', { id, preview: true }))
-      if (id !== current?.id) read(undefined)
-      focusStory(s)
-      window.scrollTo(0, 0)
+      if (request !== navigationVersion.current) return
+      navigate({ filter, place, story: id }, s)
       if (!s.read) void act(s, 'read', true)
     } catch (e) {
-      warn((e as Error).message)
+      if (request === navigationVersion.current) warn((e as Error).message)
     }
   }
   function back() {
-    restore.current = true
-    reset()
-    update()
-  }
-  useEffect(() => {
-    if (!loading && restore.current && !current) {
-      window.scrollTo(0, listPosition.current)
-      // A story opened deep in the feed can need several pages to restore its position.
-      restore.current = page.more && window.scrollY + 1 < listPosition.current
+    if (entry.depth && entry.depth < history.length) history.go(-entry.depth)
+    // The browser may have evicted the list during a long reading session.
+    else {
+      display(replaceEntry({ filter, place, depth: 0, scroll: 0 }))
+      update()
     }
-  }, [loading, page])
+  }
   function actions(s: Card, detail = false) {
     return (
       <div className="actions">
@@ -556,7 +562,7 @@ function App() {
             }}
           >
             <Sparkles />
-            Ask Qwen
+            Ask AI
           </button>
         )}
       </div>
@@ -578,6 +584,9 @@ function App() {
           <div className="copy">
             <Byline s={s} />
             <h2>{s.title}</h2>
+            {compact && s.imageAlts && !s.posts.length && (
+              <small>{s.imageAlts.length === 1 ? '1 image' : s.imageAlts.length + ' images'}</small>
+            )}
             {!compact && s.preview !== s.title && (
               <p>
                 {s.category === 'social' && s.preview.startsWith(s.title)
@@ -618,6 +627,7 @@ function App() {
                   <span className="tag">{s.reason}</span>
                 ) : null}
                 <span>{types[s.category]}</span>
+                <span title="Reading priority">{readingLabels[s.readPriority]}</span>
                 {s.coverage?.section === 'local' && (
                   <span
                     className="location"
@@ -654,7 +664,7 @@ function App() {
         <div className="brand-row">
           <button className="brand" onClick={() => go({ view: 'home' })}>
             <img alt="" src="/mark.svg" />
-            News Agent
+            Local Rag
           </button>
           <Theme />
         </div>
@@ -663,17 +673,18 @@ function App() {
             <button
               key={key}
               className={
-                !place &&
-                filter.view === key &&
-                !filter.area &&
-                !filter.shelf &&
-                !filter.source &&
-                !filter.topic &&
-                !filter.query
+                (discovering && key === 'discover') ||
+                (!place &&
+                  filter.view === key &&
+                  !filter.area &&
+                  !filter.shelf &&
+                  !filter.source &&
+                  !filter.topic &&
+                  !filter.query)
                   ? 'active'
                   : ''
               }
-              onClick={() => go({ view: key })}
+              onClick={() => (key === 'discover' ? visit({ page: 'Discover' }) : go({ view: key }))}
             >
               <Icon />
               {label}
@@ -682,6 +693,10 @@ function App() {
             </button>
           ))}
           <div className="section">Explore</div>
+          <button className={shared ? 'active' : ''} onClick={() => visit({ page: 'Shared links' })}>
+            <Link2 />
+            Shared links
+          </button>
           <button className={paper ? 'active' : ''} onClick={() => visit({ page: 'Newspaper' })}>
             <Newspaper />
             Newspaper
@@ -700,6 +715,12 @@ function App() {
               {label}
             </button>
           ))}
+          <button
+            className={place?.page === 'Sync dashboard' ? 'active' : ''}
+            onClick={() => visit({ page: 'Sync dashboard' })}
+          >
+            <Activity /> Sync dashboard
+          </button>
           <div className="section">
             Local news
             <button title="Manage areas" onClick={manageAreas}>
@@ -893,15 +914,33 @@ function App() {
                 Open media
               </a>
             )}
+            {current.imageAlts && (
+              <div className="post-images">
+                {current.imageAlts.map((alt, i) => {
+                  const src = '/image/' + current.id + (i ? '/' + i : '')
+                  return (
+                    <a
+                      href={src}
+                      key={src}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open full-size image"
+                    >
+                      <img alt={alt || 'Image ' + (i + 1)} src={src} loading={i ? 'lazy' : 'eager'} />
+                    </a>
+                  )
+                })}
+              </div>
+            )}
             <button
               className="jump"
               onClick={() => document.getElementById('research')?.scrollIntoView()}
             >
-              Tags &amp; Qwen research ↓
+              Tags &amp; AI research ↓
             </button>
             <Tldr id={current.id} key={'tldr-' + current.id} />
             <ArticleExtras item={current} nav={navigation} key={'extras-' + current.id} />
-            <Photo s={current} key={current.id} />
+            {!current.imageAlts && <Photo s={current} key={current.id} />}
             <SocialPosts item={current} open={open} />
             {!!current.group.length && (
               <div className="inline wrap">
@@ -916,7 +955,7 @@ function App() {
             )}
             {article ? (
               <>
-                {!article.extracted && (
+                {!article.extracted && current.kind !== 'Bluesky' && (
                   <p className="note">Feed excerpt · Open the original for the full story.</p>
                 )}
                 <div className="body">{article.text}</div>
@@ -949,12 +988,67 @@ function App() {
           )}
         </div>
       )
+    if (story)
+      return (
+        <div className="reader">
+          <button onClick={back}>
+            <ArrowLeft />
+            Back to {title}
+          </button>
+          {!error && <LoaderCircle className="spin" />}
+        </div>
+      )
     if (mapping) return null
+    if (place?.page === 'Sync dashboard')
+      return (
+        <Suspense fallback={<LoaderCircle className="spin" />}>
+          <SyncDashboard
+            revision={revision}
+            refreshing={refreshing}
+            manage={(name) => popup('sources', name)}
+            go={go}
+          />
+        </Suspense>
+      )
+    if (shared) return <SharedLinks revision={revision} />
     if (paper) return <NewspaperPage issue={issue} open={open} manage={manageAreas} />
+    const discoveryHeader = (discovering || (!place && filter.view === 'discover')) && (
+      <>
+        <div className="heading">
+          <h1>Discover</h1>
+        </div>
+        <div className="filters">
+          <div className="tabs">
+            <button
+              className={discovering ? 'chosen' : ''}
+              aria-pressed={discovering}
+              onClick={() => visit({ page: 'Discover' })}
+            >
+              New sources
+            </button>
+            <button
+              className={!discovering ? 'chosen' : ''}
+              aria-pressed={!discovering}
+              onClick={() => go({ view: 'discover' })}
+            >
+              From my sources
+            </button>
+          </div>
+        </div>
+      </>
+    )
+    if (discovering)
+      return (
+        <>
+          {discoveryHeader}
+          <DiscoverSources nav={navigation} revision={revision} />
+          <DiscoverMore nav={navigation} />
+        </>
+      )
     if (place && lib)
       return (
         <DeskPage
-          key={place.page + (place.name || '') + (place.id || '')}
+          key={feedRevision + place.page + (place.name || '') + (place.id || '')}
           place={place}
           lib={lib}
           nav={navigation}
@@ -962,48 +1056,46 @@ function App() {
       )
     const neverMiss = filter.view === 'quiet'
     const needsSources = neverMiss && !lib?.sources.some((s) => s.priority === 5)
-    const order = filter.latest
-      ? 'latest'
-      : filter.oldest || filter.view === 'queue'
-        ? 'oldest'
-        : ['saved', 'all'].includes(filter.view || '')
-          ? 'latest'
-          : 'rank'
+    const chronological =
+      !!filter.source || ['queue', 'all', 'saved', 'media'].includes(filter.view || '')
+    const order = filter.oldest ? 'oldest' : filter.latest || chronological ? 'latest' : 'rank'
     return (
       <>
-        <div className="heading">
-          <h1>{title}</h1>
-          {home && <time>{date}</time>}
-          {filter.topic && (
-            <button
-              className="outline"
-              onClick={() => change('topic', { name: filter.topic, action: 'remove' })}
-            >
-              Untrack
-            </button>
-          )}
-          {selected && (
-            <button
-              className="outline"
-              onClick={() => {
-                if (confirm('Skip all unread stories from ' + selected.name + '?'))
-                  void change('edit_source', { id: selected.id, action: 'catch_up' })
-              }}
-            >
-              <CheckCheck />
-              Catch up
-            </button>
-          )}
-          {filter.query && (
-            <button
-              className="outline"
-              onClick={() => change('topic', { name: filter.query, action: 'track' })}
-            >
-              <Plus />
-              Track topic
-            </button>
-          )}
-        </div>
+        {discoveryHeader || (
+          <div className="heading">
+            <h1>{title}</h1>
+            {home && <time>{date}</time>}
+            {filter.topic && (
+              <button
+                className="outline"
+                onClick={() => change('topic', { name: filter.topic, action: 'remove' })}
+              >
+                Untrack
+              </button>
+            )}
+            {selected && (
+              <button
+                className="outline"
+                onClick={() => {
+                  if (confirm('Skip all unread stories from ' + selected.name + '?'))
+                    void change('edit_source', { id: selected.id, action: 'catch_up' })
+                }}
+              >
+                <CheckCheck />
+                Catch up
+              </button>
+            )}
+            {filter.query && (
+              <button
+                className="outline"
+                onClick={() => change('topic', { name: filter.query, action: 'track' })}
+              >
+                <Plus />
+                Track topic
+              </button>
+            )}
+          </div>
+        )}
         {filter.view === 'saved' && (
           <div className="desk-controls">
             <button
@@ -1021,30 +1113,15 @@ function App() {
             <small>Stores saved text, notes and available images in this browser.</small>
           </div>
         )}
-        {(selected || filter.view === 'discover') && (
-          <DiscoverMore nav={navigation} source={selected?.id} />
-        )}
-        {filter.view === 'discover' && suggestions.length > 0 && (
-          <div className="recommend">
-            <h3>New sources to explore</h3>
-            <div>
-              {suggestions.slice(0, 6).map((d) => (
-                <button key={d.name} onClick={() => popup('follow', d.url)}>
-                  <span>
-                    {d.name}
-                    <small>
-                      {d.independent ? '' : 'Via '}
-                      {d.via}
-                    </small>
-                  </span>
-                  <Plus />
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {selected && <DiscoverMore nav={navigation} source={selected.id} />}
         {selected && (
-          <SourceRefresh source={selected} key={selected.id} refreshing={refreshing} reload={update} />
+          <SourceRefresh
+            change={change}
+            source={selected}
+            key={selected.id}
+            refreshing={refreshing}
+            reload={update}
+          />
         )}
         {selected && (
           <div className="inline wrap sourcefilter">
@@ -1090,12 +1167,6 @@ function App() {
             filterBy={filterBy}
           />
         )}
-        {newCount > 0 && (
-          <button className="outline load" onClick={update}>
-            <RefreshCw />
-            {newCount} new stories
-          </button>
-        )}
         <div className="filters">
           <div className="tabs">
             {[['', 'All'], ...Object.entries(types)].map(([key, label], i) => {
@@ -1103,6 +1174,7 @@ function App() {
               return (
                 <button
                   key={key}
+                  aria-pressed={(filter.category || '') === key}
                   className={(filter.category || '') === key ? 'chosen' : ''}
                   onClick={() =>
                     go({ ...filter, category: key || undefined, section: undefined, area: undefined })
@@ -1122,19 +1194,17 @@ function App() {
             ) : (
               <label className={(filter.minPriority || 1) > 1 ? 'minimum active' : 'minimum'}>
                 <span>
-                  {filter.minPriority === 5
-                    ? '5 only'
-                    : (filter.minPriority || 1) > 1
-                      ? 'Priority ' + filter.minPriority + '+'
-                      : 'All priorities'}
+                  {(filter.minPriority || 1) > 1
+                    ? 'Source ' + filter.minPriority + (filter.minPriority === 5 ? ' only' : '+')
+                    : 'All source priorities'}
                   <ChevronDown />
                 </span>
                 <select
-                  aria-label="Minimum priority"
+                  aria-label="Minimum source priority"
                   value={filter.minPriority || 1}
                   onChange={(e) => go({ ...filter, minPriority: +e.target.value })}
                 >
-                  <option value="1">All priorities</option>
+                  <option value="1">All source priorities</option>
                   <option value="2">2 and up</option>
                   <option value="3">3 and up</option>
                   <option value="4">4 and up</option>
@@ -1145,12 +1215,7 @@ function App() {
             {!['history', 'skipped'].includes(filter.view || '') && !filter.query && (
               <label>
                 <span>
-                  {order === 'latest' ||
-                  (order === 'rank' && ['saved', 'all'].includes(filter.view || ''))
-                    ? 'Newest'
-                    : order === 'oldest'
-                      ? 'Oldest'
-                      : 'Top picks'}
+                  {order === 'latest' ? 'Newest' : order === 'oldest' ? 'Oldest' : 'Top picks'}
                   <ChevronDown />
                 </span>
                 <select
@@ -1164,9 +1229,7 @@ function App() {
                     })
                   }
                 >
-                  {!['queue', 'all', 'saved'].includes(filter.view || '') && (
-                    <option value="rank">Top picks</option>
-                  )}
+                  {!chronological && <option value="rank">Top picks</option>}
                   <option value="latest">Newest first</option>
                   <option value="oldest">Oldest first</option>
                 </select>
@@ -1174,9 +1237,13 @@ function App() {
             )}
             <div className="switch">
               <button
-                title="Story view"
-                className={!compact ? 'chosen' : ''}
+                title={explorer ? 'List view' : 'Story view'}
+                className={!compact && !grid ? 'chosen' : ''}
                 onClick={() => {
+                  if (explorer) {
+                    setCards(false)
+                    localStorage.setItem('allCards', 'false')
+                  }
                   layout(false)
                   localStorage.setItem('view', 'full')
                 }}
@@ -1187,19 +1254,40 @@ function App() {
                 title="Compact view"
                 className={compact ? 'chosen' : ''}
                 onClick={() => {
+                  if (explorer) {
+                    setCards(false)
+                    localStorage.setItem('allCards', 'false')
+                  }
                   layout(true)
                   localStorage.setItem('view', 'compact')
                 }}
               >
                 <Rows3 />
               </button>
+              {explorer && (
+                <button
+                  title="Grid view"
+                  aria-pressed={grid}
+                  className={grid ? 'chosen' : ''}
+                  onClick={() => {
+                    setCards(true)
+                    localStorage.setItem('allCards', 'true')
+                  }}
+                >
+                  <LayoutGrid />
+                </button>
+              )}
             </div>
           </div>
         </div>
         {lib && filter.category === 'news' && (
           <NewsFilters areas={lib.areas} filter={filter} go={go} manage={manageAreas} />
         )}
-        {lib && <TagFilter filter={filter} tags={lib.tags} go={go} />}
+        {explorer ? (
+          <StoryExplorer facets={page.facets} filter={filter} go={go} loading={loading} />
+        ) : (
+          lib && <TagFilter filter={filter} tags={lib.tags} go={go} />
+        )}
         <ExtraFilters key={JSON.stringify(filter)} filter={filter} go={go} />
         {loading ? (
           <div className="empty">
@@ -1211,15 +1299,17 @@ function App() {
             <h2>
               {!lib?.total
                 ? 'Start your reading list'
-                : needsSources
-                  ? 'Choose your must-reads'
-                  : filter.category ||
-                      filter.tags?.length ||
-                      filter.excludeTags?.length ||
-                      filter.query ||
-                      (filter.minPriority || 1) > 1
-                    ? 'No results'
-                    : 'You’re caught up'}
+                : explorer
+                  ? 'No results'
+                  : needsSources
+                    ? 'Choose your must-reads'
+                    : filter.category ||
+                        filter.tags?.length ||
+                        filter.excludeTags?.length ||
+                        filter.query ||
+                        (filter.minPriority || 1) > 1
+                      ? 'No results'
+                      : 'You’re caught up'}
             </h2>
             {needsSources ? (
               <>
@@ -1231,6 +1321,10 @@ function App() {
             ) : neverMiss && lib?.quiet ? (
               <button className="outline" onClick={() => go({ view: 'quiet' })}>
                 Show all {lib.quiet} unread
+              </button>
+            ) : explorer && lib?.total ? (
+              <button className="outline" onClick={() => go({ view: 'all', minPriority: 1 })}>
+                Clear all filters
               </button>
             ) : !neverMiss && (filter.minPriority || 1) > 1 ? (
               <button className="outline" onClick={() => go({ ...filter, minPriority: 1 })}>
@@ -1260,7 +1354,7 @@ function App() {
             )}
           </div>
         ) : (
-          <div className={compact ? 'compact' : ''}>
+          <div className={grid ? 'story-grid' : compact ? 'compact' : ''}>
             {page.fallback && (
               <div className="priority-fallback inline wrap" role="status">
                 <span>No matches at priority 5. Showing matching stories from For you.</span>
@@ -1304,7 +1398,8 @@ function App() {
       </>
     )
   }
-  if (offline) return <Offline />
+  if (offline)
+    return <Offline story={story} open={(id) => navigate({ filter, place, story: id })} back={back} />
   return (
     <>
       {side && <div className="scrim" onClick={() => toggle(false)} />}
@@ -1318,6 +1413,10 @@ function App() {
             className="search"
             onSubmit={(e) => {
               e.preventDefault()
+              if (query.trim().toLowerCase() === '#shared') {
+                search('')
+                return visit({ page: 'Shared links' })
+              }
               go(query.trim() ? { query: query.trim(), view: 'all' } : { view: 'home' })
             }}
           >
@@ -1338,32 +1437,48 @@ function App() {
             )}
           </form>
           <div className="tools">
-            <RefreshAll reload={update} onRunning={spin} />
-            <button className="outline" onClick={() => popup('follow')} aria-label="Add source">
+            <SyncControls
+              dashboard={() => visit({ page: 'Sync dashboard' })}
+              since={latestStory}
+              reload={(manual) => {
+                update()
+                if (!story || manual) {
+                  refreshViews((n) => n + 1)
+                  if (paper) issue.reload()
+                }
+              }}
+              onRunning={spin}
+            />
+            <button
+              className="icon add-source"
+              title="Add source"
+              onClick={() => popup('follow')}
+              aria-label="Add source"
+            >
               <Plus />
-              <span>Add source</span>
             </button>
             <button
               className="primary"
-              aria-label="Ask Qwen"
+              aria-label="Ask AI"
+              disabled={!!story && !current}
               onClick={() => {
                 prefill('')
                 talk(true)
               }}
             >
               <Sparkles />
-              <span>Ask Qwen</span>
+              <span>Ask AI</span>
             </button>
           </div>
         </div>
         <div className="content">
           {error && !dialog && <p className="error">{error}</p>}
           {mapping && lib && (
-            <div hidden={!!current}>
+            <div hidden={!!story}>
               <Suspense fallback={<LoaderCircle className="spin" />}>
                 <NewsMap
                   minPriority={filter.minPriority}
-                  areas={JSON.stringify(lib.areas)}
+                  areas={JSON.stringify([lib.areas, feedRevision])}
                   reading={current}
                   open={(id, reports) => {
                     mapOrder(reports)
@@ -1377,7 +1492,14 @@ function App() {
         </div>
       </main>
       {chat && (
-        <Chat initial={question} item={current} close={() => talk(false)} open={open} reload={update} />
+        <Chat
+          model={lib?.ai.chatModel}
+          initial={question}
+          item={current}
+          close={() => talk(false)}
+          open={open}
+          reload={update}
+        />
       )}
       {dialog && (
         <Dialog
@@ -1431,8 +1553,10 @@ function App() {
             <Areas
               lib={lib}
               changed={(removed) => {
-                if (removed && removed === filter.area)
-                  apply({ ...filter, area: undefined, section: undefined })
+                if (removed && removed === filter.area) {
+                  const next = { ...filter, area: undefined, section: undefined }
+                  setEntry(replaceEntry({ ...entry, filter: next, scroll: window.scrollY }))
+                }
                 update()
               }}
             />
@@ -1458,7 +1582,7 @@ function App() {
                 />
               </label>
               <p>
-                News Agent uses keywords and local embeddings to find relevant stories across your
+                Local Rag uses keywords and local embeddings to find relevant stories across your
                 sources.
               </p>
               <button className="primary">

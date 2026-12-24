@@ -1,3 +1,5 @@
+import { buckets, readPriority, type Bucket } from './editorial.ts'
+import { gallery } from './bluesky.ts'
 import {
   preference,
   organize,
@@ -12,8 +14,12 @@ import {
 } from './editor.ts'
 import { areas, newsClassifier } from './areas.ts'
 import { sourceSection, storyType, type newsSections } from './genre.ts'
-import { shelf, tagsOf, normalize } from './tags.ts'
+import { shelf, tagsOf, normalize, sharedTag, isShared } from './tags.ts'
 import {
+  Analyzer,
+  DateFieldIndex,
+  KeywordTokenizer,
+  NumericFieldIndex,
   cosineSimilarity,
   TextFieldIndex,
   RankingAlgorithm,
@@ -22,7 +28,7 @@ import {
   VectorFieldIndex,
   createSeededRandom,
 } from '@tryformation/querylight-ts'
-import { availableAt, all, one, day, type Story, type Source } from './db.ts'
+import { checkInterval, availableAt, all, one, day, type Story, type Source } from './db.ts'
 import { classify, evidence } from './priority.ts'
 import { embedQuery, encoder } from './ai.ts'
 
@@ -37,6 +43,7 @@ type Item = Story & {
   grades: Grades
   assessment: Assessment
   assessed: boolean
+  readPriority: Bucket
   signal: string
   duration: number
   position: number
@@ -58,6 +65,12 @@ export const views = [
   'skipped',
 ] as const
 export type Filter = {
+  aggregate?: boolean
+  publishedHours?: number
+  publicationRange?: { from?: number; until?: number }
+  readPriority?: Bucket
+  minReadPriority?: Bucket
+  hideRead?: boolean
   view?: (typeof views)[number]
   tags?: string[]
   excludeTags?: string[]
@@ -93,7 +106,7 @@ const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const rows = all<
     Story & { size: number }
-  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,published,arrived,image,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,summary,tags,overrides,entities,quality,
+  >(`select id,source,url,title,substr(excerpt,1,700) excerpt,feed_summary,published,arrived,image,gallery,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,genre_detail,read_priority,read_confidence,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
   const stats = evidence(rows)
   const publishers = new Map(
@@ -264,6 +277,7 @@ function library() {
       assessed: grades.has(s.id),
       grades: { ...values, novelty: Math.max(0, Math.round(novelty * 100)) },
       signal: labels.get(s.id) || '',
+      readPriority: readPriority(s, s.publisher.priority, assessment, labels.get(s.id) || ''),
       duration: m?.duration || 0,
       position: m?.position || 0,
       note: notes.get(s.id) || '',
@@ -297,8 +311,11 @@ function match(s: Item, t: { name: string; v: number[] }) {
   )
 }
 export const categories = ['auto', 'news', 'opinion', 'social', 'article', 'video', 'podcast'] as const
+function isRead(s: Item) {
+  return !!(s.seen || s.visited)
+}
 export function done(s: Item) {
-  return s.seen || s.visited || s.skipped
+  return isRead(s) || s.skipped
 }
 export function expired(s: Item) {
   if (
@@ -325,8 +342,13 @@ export function expired(s: Item) {
   }
   return Date.now() - s.published > day * days[s.type]
 }
-type Post = Pick<Story, 'id' | 'title' | 'published'> & { read: boolean; saved: boolean }
+type Post = Pick<Story, 'id' | 'title' | 'published'> & {
+  read: boolean
+  saved: boolean
+  imageCount: number
+}
 export function card(s: Item, reason = '', group: number[] = [], posts: Post[] = []) {
+  const images = gallery(s.gallery)
   return {
     id: s.id,
     thread: s.a.thread,
@@ -343,17 +365,19 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
     source: s.source,
     name: s.publisher.name,
     priority: s.publisher.priority,
+    readPriority: s.readPriority,
     kind: s.publisher.kind,
     site: s.publisher.site,
     title: s.title,
     url: s.url,
     image: !!s.image,
-    preview: (s.summary || s.excerpt).slice(0, 480),
-    ai: !!s.summary,
+    imageAlts: images.length ? images.map((i) => i.alt) : undefined,
+    preview: (s.feed_summary || s.excerpt || s.summary).slice(0, 480),
+    ai: !s.feed_summary && !s.excerpt && !!s.summary,
     media: s.media,
     published: s.published,
     saved: !!s.saved,
-    read: !!(s.seen || s.visited),
+    read: isRead(s),
     visited: !!s.visited,
     skipped: !!s.skipped,
     category: s.type,
@@ -371,7 +395,7 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
 export function info() {
   const { items, topics, publishers, localAreas, articleTags } = current()
   const active = items.filter((s) => s.publisher.active)
-  const unread = active.filter((s) => !done(s) && !expired(s))
+  const unread = active.filter((s) => !done(s) && !expired(s) && !isShared(s))
   return {
     areas: localAreas,
     tags: [
@@ -411,6 +435,8 @@ export function info() {
         checked: p.checked,
         succeeded: p.succeeded,
         due: p.due,
+        intervalMinutes: p.interval_minutes,
+        effectiveMinutes: checkInterval(p) / 60000,
         available: availableAt(p),
         unread: unread.filter((s) => s.source === p.id).length,
       }))
@@ -420,6 +446,7 @@ export function info() {
     unread: unread.length,
     saved: items.filter((i) => i.saved).length,
     total: active.length,
+    latestStory: active.reduce((latest, s) => Math.max(latest, s.id), 0),
     embedded: active.filter((s) => s.v.length).length,
     analyzed: active.filter((s) => s.summary).length,
   }
@@ -434,7 +461,9 @@ async function search(query: string, items: Item[]) {
       id: String(s.id),
       fields: {
         headline: [s.title],
-        content: [[s.publisher.name, s.tags, s.entities, s.note, s.summary, s.excerpt].join(' ')],
+        content: [
+          [s.publisher.name, s.tags, s.entities, s.note, s.summary, s.feed_summary, s.excerpt].join(' '),
+        ],
       },
     })
   const hits = await text.search(
@@ -491,7 +520,71 @@ export function related(id: number) {
     .slice(0, 6)
     .map(({ s }) => card(s, s.source !== item.source ? 'Another source' : 'Related'))
 }
+// Compare the news of the last hour first. Give slower sections enough
+// time to accumulate meaningful choices, especially infrequent authors.
+function publicationWindows(category?: string) {
+  switch (category) {
+    case 'article':
+    case 'podcast':
+    case 'video':
+      return [24, 72, 168, 720, Infinity]
+    case 'opinion':
+      return [6, 12, 24, 48, 96, Infinity]
+    default:
+      return [1, 3, 6, 12, 24, 48, 96, Infinity]
+  }
+}
+function aggregateStories(
+  items: Item[],
+  filter: Filter,
+  now: number,
+  timelineItems = items,
+  priorityItems = items,
+) {
+  const tags = new TextFieldIndex(new Analyzer([], new KeywordTokenizer(), []))
+  const published = new DateFieldIndex()
+  const priority = new NumericFieldIndex()
+  const reading = new TextFieldIndex()
+  const distribution = priorityItems === items ? reading : new TextFieldIndex()
+  // Each slider keeps its full distribution while the other filters narrow it.
+  for (const s of timelineItems) published.indexValue(String(s.id), String(s.published))
+  if (distribution !== reading)
+    for (const s of priorityItems) distribution.indexValue(String(s.id), s.readPriority)
+  for (const s of items) {
+    const id = String(s.id)
+    reading.indexValue(id, s.readPriority)
+    priority.indexValue(id, String(s.publisher.priority))
+    for (const tag of JSON.parse(s.tags)) tags.indexValue(id, tag)
+  }
+  const end = filter.before ?? Math.max(now, published.max() ?? 0) + 1
+  const start = Math.min(
+    filter.since ?? Math.min(end - day, published.min() ?? end),
+    filter.publicationRange?.from ?? end,
+    (filter.publicationRange?.until ?? end) - 1,
+  )
+  const step = Math.max(1, Math.ceil((end - start) / 32))
+  const ranges = Array.from(
+    { length: Math.min(32, Math.max(0, Math.ceil((end - start) / step))) },
+    (_, i) => ({
+      from: start + i * step,
+      to: Math.min(end, start + (i + 1) * step),
+    }),
+  )
+  return {
+    total: items.length,
+    tags: Object.entries(tags.termsAggregation(100)).map(([name, count]) => ({ name, count })),
+    reading: reading.termsAggregation(4),
+    readingDistribution: distribution.termsAggregation(4),
+    priorities: priority.histogram(1).map(({ key, docCount }) => ({ level: key, count: docCount })),
+    start,
+    step,
+    end,
+    timeline: published.rangeAggregation(ranges).map((r) => r.docCount),
+  }
+}
+
 export async function browse(f: Filter = {}) {
+  if (f.publishedHours) f = { ...f, since: Date.now() - f.publishedHours * 3600000 }
   const { items, topics, prefs } = current()
   const { view = 'home', limit = 30, offset = 0 } = f
   const feedback = items
@@ -505,7 +598,26 @@ export async function browse(f: Filter = {}) {
   const topic = topics.find((t) => t.name === f.topic) ?? { name: f.topic || '', v: [] }
   const positive = f.tags?.map(normalize) || []
   const negative = f.excludeTags?.map(normalize) || []
+  if (!positive.includes(sharedTag) && !f.source && !['saved', 'history', 'skipped'].includes(view))
+    negative.push(sharedTag)
+  const feed = !f.source && !f.query && ['home', 'discover', 'quiet'].includes(view)
+  const mix = feed && !f.oldest && !f.latest
+  const chronological = f.latest || f.source || ['queue', 'all', 'media', 'saved'].includes(view)
+  const recommend = feed && view !== 'quiet' && !f.thread && !f.topic && !positive.length
+  const maxTier = buckets.indexOf(f.minReadPriority ?? 'avoid')
+  const matchesPriority = (s: Item) =>
+    (!f.readPriority || s.readPriority === f.readPriority) && buckets.indexOf(s.readPriority) <= maxTier
+  const { from, until } = f.publicationRange ?? {}
+  const matchesTime = (s: Item) =>
+    (from === undefined || s.published >= from) && (until === undefined || s.published < until)
+  const chart = f.aggregate && !offset && !f.query
+  const priorityItems: Item[] | undefined =
+    chart && (f.minReadPriority || f.readPriority) ? [] : undefined
+  const timelineItems: Item[] | undefined = chart && f.publicationRange ? [] : undefined
   const pool = items.filter((s) => {
+    // Filter before grouping, publisher budgets and pagination, including
+    // high-priority publishers and saves. Explicit lookups stay complete.
+    if (recommend && s.readPriority === 'avoid') return false
     if (f.thread && s.a.thread !== f.thread) return false
     if (f.language && s.a.language !== f.language) return false
     if (f.annotated && !s.note) return false
@@ -546,6 +658,7 @@ export async function browse(f: Filter = {}) {
     if (view === 'saved' ? !s.saved : !s.publisher.active) return false
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && s.type !== f.category) return false
+    if (f.hideRead && isRead(s)) return false
     if (f.section === 'general') {
       if (s.coverage?.section !== 'world' && s.coverage?.section !== 'other') return false
     } else if (f.section === 'nonlocal') {
@@ -580,9 +693,17 @@ export async function browse(f: Filter = {}) {
       s.publisher.priority < 5
     )
       return false
-    return true
+    const inTime = matchesTime(s)
+    if (inTime) priorityItems?.push(s)
+    if (!matchesPriority(s)) return false
+    timelineItems?.push(s)
+    return inTime
   })
   const results = f.query && pool.length ? await search(f.query, pool) : null
+  // Rank before publisher limits and grouping so yesterday's leads cannot
+  // use up a source's slots at the expense of this morning's reporting.
+  const windows = mix && view !== 'discover' ? publicationWindows(f.category) : null
+  const now = Date.now()
   let ranked = pool
     .filter((s) => !results || results.has(s.id))
     .map((s) => {
@@ -596,7 +717,12 @@ export async function browse(f: Filter = {}) {
               Math.max(0, similarity(b.v, s.v) - (encoder.startsWith('qwen') ? 0.44 : 0.25))),
         0,
       )
-      const fresh = 1 / (1 + (Date.now() - s.published) / day)
+      const ageHours = (Math.max(0, now - s.published) * 24) / day
+      const fresh = 1 / (1 + ageHours / (windows?.[0] ?? 24))
+      const period = windows ? windows.findIndex((hours) => ageHours < hours) : 0
+      // A routine update shouldn't displace a lead from the preceding window.
+      const tier = mix ? buckets.indexOf(s.readPriority) : 0
+      const rank = period * 2 + tier
       const novelty =
         view !== 'discover' ? 0 : 1 - Math.max(0, ...recent.map((b) => similarity(b.v, s.v)))
       const g = s.grades
@@ -625,13 +751,23 @@ export async function browse(f: Filter = {}) {
         score += (interest ? 0.55 : 0) + Math.min(0.65, Math.max(-0.65, affinity)) + (level - 3) * 0.32
       if (view === 'history') score = s.seen || s.published
       else if (view === 'skipped') score = s.skipped
-      else if (f.oldest || view === 'queue') score = f.latest ? s.published : -s.published
-      else if (f.latest || view === 'all' || view === 'media' || view === 'saved' || f.source)
-        score = s.published
+      else if (f.oldest && !f.latest) score = -s.published
+      else if (chronological) score = s.published
       if (results) score = results.get(s.id)!
-      return { s, score, reason, group: [] as number[], posts: [] as Post[] }
+      return { s, rank, tier, score, reason, group: [] as number[], posts: [] as Post[] }
     })
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => a.rank - b.rank || a.tier - b.tier || b.score - a.score)
+  // Aggregate every matching post before social grouping and pagination.
+  const facets =
+    f.aggregate && !offset
+      ? aggregateStories(
+          ranked.map((r) => r.s),
+          f,
+          now,
+          timelineItems,
+          priorityItems,
+        )
+      : undefined
   // The first result in the requested ordering represents that account's day.
   // Profile feeds identify one account, custom social feeds may have many authors.
   const days = new Map<string, (typeof ranked)[number]>()
@@ -647,55 +783,54 @@ export async function browse(f: Filter = {}) {
     }
     lead.posts.push({
       id: s.id,
+      imageCount: gallery(s.gallery).length,
       title: s.title,
       published: s.published,
-      read: !!(s.seen || s.visited),
+      read: isRead(s),
       saved: !!s.saved,
     })
     return false
   })
-  // Apply source budgets before pagination. A source view, search, topic or
-  // chronological queue still lets the reader inspect all eligible stories.
-  if (view === 'home' && !f.source && !f.query && !f.topic) {
-    const used = new Map<number, number>()
-    ranked = ranked.filter(({ s, posts }) => {
-      if (s.saved || s.publisher.priority === 5 || posts.some((p) => p.saved)) return true
-      const n = 1 + (used.get(s.source) || 0)
-      used.set(s.source, n)
-      return n <= [0, 1, 3, 7, 15][s.publisher.priority]
-    })
+  // Only visible cards spend a publisher slot. A report grouped under
+  // another source should leave room for that publisher's own next story.
+  const limited = view === 'home' && !f.source && !f.query && !f.topic
+  const used = new Map<number, number>()
+  const leads: typeof ranked = []
+  for (const row of ranked) {
+    const { s, posts } = row
+    const capped = limited && !s.saved && s.publisher.priority !== 5 && !posts.some((p) => p.saved)
+    const n = used.get(s.source) || 0
+    if (capped && n >= [0, 1, 3, 7, 15][s.publisher.priority]) continue
+    // Group near-duplicates across publishers. Keep all protected posts individually accessible.
+    if (mix && view !== 'quiet' && s.publisher.priority !== 5 && s.type !== 'social') {
+      const lead = leads
+        .slice(-120)
+        .find(
+          (h) =>
+            h.s.type !== 'social' &&
+            (h.s.a.thread === s.a.thread ||
+              h.s.url === s.url ||
+              (h.s.type !== 'video' &&
+                s.type !== 'video' &&
+                h.s.source !== s.source &&
+                similarity(h.s.v, s.v) > (encoder.startsWith('qwen') ? 0.84 : 0.69))),
+        )
+      if (lead) {
+        lead.group.push(s.id)
+        continue
+      }
+    }
+    if (capped) used.set(s.source, n + 1)
+    leads.push(row)
   }
-  const mix =
-    !f.oldest && !f.latest && !f.source && !results && ['home', 'discover', 'quiet'].includes(view)
   const ordered: typeof ranked = []
   if (mix) {
     const counts = new Map<number, number>()
-    // Group near-duplicates across publishers. Keep all protected posts individually accessible.
-    const leads: typeof ranked = []
-    for (const row of ranked) {
-      const lead =
-        view === 'quiet' || row.s.publisher.priority === 5 || row.s.type === 'social'
-          ? null
-          : leads
-              .slice(-120)
-              .find(
-                (h) =>
-                  h.s.type !== 'social' &&
-                  (h.s.a.thread === row.s.a.thread ||
-                    h.s.url === row.s.url ||
-                    (h.s.type !== 'video' &&
-                      row.s.type !== 'video' &&
-                      h.s.source !== row.s.source &&
-                      similarity(h.s.v, row.s.v) > (encoder.startsWith('qwen') ? 0.84 : 0.69))),
-              )
-      if (lead) lead.group.push(row.s.id)
-      else leads.push(row)
-    }
     while (leads.length && (view === 'discover' || ordered.length < offset + limit + 1)) {
       let best = 0,
         high = -Infinity
       for (const [i, row] of leads.entries()) {
-        if (row.score < high) break
+        if (row.rank !== leads[0].rank || row.tier !== leads[0].tier || row.score < high) break
         const n = counts.get(row.s.source) || 0
         const adjusted = row.score - n * (1.3 - row.s.publisher.priority * 0.2)
         if (adjusted > high) {
@@ -707,7 +842,7 @@ export async function browse(f: Filter = {}) {
       counts.set(pick.s.source, 1 + (counts.get(pick.s.source) || 0))
       ordered.push(pick)
     }
-  } else ordered.push(...ranked)
+  } else ordered.push(...leads)
   if (mix && view === 'discover') {
     const contrasts = preference<{ id: number; difference: string }[]>(
       'contrasts-' + new Date().toLocaleDateString('sv-SE'),
@@ -756,6 +891,7 @@ export async function browse(f: Filter = {}) {
     }
   }
   return {
+    ...(facets && { facets }),
     stories: ordered.slice(offset, offset + limit).map((r) => card(r.s, r.reason, r.group, r.posts)),
     more: ordered.length > offset + limit,
   }
@@ -788,7 +924,7 @@ export function suggestions() {
       seen.add(name)
       if (
         known.has(name) ||
-        /^(substack.com|substackcdn.com|google.com|news.ycombinator.com|t\.co|x\.com|twitter\.com|youtu\.be|youtube\.com|instagram\.com|facebook\.com|linkedin\.com|en\.wikipedia\.org|bsky\.app)$/.test(
+        /^(substack\.com|substackcdn\.com|google\.com|news\.ycombinator\.com|t\.co|x\.com|twitter\.com|youtu\.be|youtube\.com|instagram\.com|facebook\.com|linkedin\.com|en\.wikipedia\.org|bsky\.app)$/.test(
           name,
         )
       )
@@ -806,11 +942,25 @@ export function suggestions() {
     ['Rest of World', 'https://restofworld.org/feed/latest/', 'Technology around the world'],
     ['Smithsonian', 'https://www.smithsonianmag.com/rss/latest_articles/', 'History and culture'],
     ['Low-tech Magazine', 'https://solar.lowtechmagazine.com/posts/index.xml', 'Alternative technology'],
+    ['Aeon', 'https://aeon.co/feed.rss', 'Essays on philosophy and culture'],
+    ['Our World in Data', 'https://ourworldindata.org/atom.xml', 'Global trends in charts'],
+    ['JSTOR Daily', 'https://daily.jstor.org/feed/', 'Research behind everyday life'],
+    ['Carbon Brief', 'https://www.carbonbrief.org/feed/', 'Climate science and policy'],
+    ['Atlas Obscura', 'https://www.atlasobscura.com/feeds/latest', 'Places and travel'],
+    ['Schneier on Security', 'https://www.schneier.com/feed/atom/', 'Security and society'],
+    ['The Public Domain Review', 'https://publicdomainreview.org/rss.xml', 'Art and archival finds'],
+    ['The Conversation', 'https://theconversation.com/global/articles.atom', 'Analysis by researchers'],
+    ['Noema', 'https://www.noemamag.com/feed/', 'Ideas and society'],
+    ['CleanTechnica', 'https://cleantechnica.com/feed/', 'Energy and transportation'],
   ]
     .filter(([, url]) => !known.has(hostname(url)))
     .map(([name, url, via]) => ({ name, url, via, count: 0, independent: true }))
   const offset = Math.floor(Date.now() / day) % Math.max(1, outside.length)
   const picks = [...outside.slice(offset), ...outside.slice(0, offset)]
-  const linked = [...domains.values()].sort((a, b) => b.count - a.count).slice(0, 24)
+  const linked = [...domains.values()]
+    .filter((d) => !outside.some((p) => hostname(p.url) === d.name))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 24)
+    .map((d) => ({ ...d, independent: false }))
   return [...picks.slice(0, 3), ...linked.slice(0, 3), ...picks.slice(3), ...linked.slice(3)]
 }

@@ -6,12 +6,12 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { readerPort } from './port.ts'
 
 // Forward to the running reader. No second database or model worker.
-const client = new Client({ name: 'news-agent-bridge', version: '1.0.0' })
+const client = new Client({ name: 'local-rag-bridge', version: '1.0.0' })
 await client.connect(
   new StreamableHTTPClientTransport(new URL('http://127.0.0.1:' + readerPort + '/mcp')),
 )
 const server = new Server(
-  { name: 'news-agent', title: 'News Agent', version: '1.0.0' },
+  { name: 'local-rag', title: 'Local Rag', version: '1.0.0' },
   { capabilities: { tools: {} } },
 )
 server.setRequestHandler(ListToolsRequestSchema, () => client.listTools())

@@ -1,5 +1,6 @@
 import { day, run, source } from './db.ts'
 import { current } from './rank.ts'
+import { isShared } from './tags.ts'
 import { locate, resolver, type Location } from './locations.ts'
 
 export function setNewsroom(id: number, place: string | null) {
@@ -33,6 +34,7 @@ export function newsMap(minPriority = 1) {
     .filter(
       (s) =>
         s.type === 'news' &&
+        !isShared(s) &&
         s.publisher.active &&
         !s.skipped &&
         !s.muted &&
@@ -50,7 +52,7 @@ export function newsMap(minPriority = 1) {
         const [lat, lng] = s.coordinates.split(',').map(Number)
         event = { name: lat.toFixed(3) + ', ' + lng.toFixed(3), lat, lng, level: 'point' }
       } else {
-        via = 'Qwen estimate'
+        via = 'AI estimate'
         if (geo?.eventLocation) event = resolve(geo.eventLocation)
         if (!event && geo?.eventLocation !== '') {
           via = 'Headline estimate'
@@ -75,8 +77,8 @@ export function newsMap(minPriority = 1) {
         publisher: base?.point ? [base.point] : [],
         via: {
           event: via,
-          affected: 'Qwen estimate',
-          publisher: base?.manual ? 'Manual location' : 'Qwen estimate',
+          affected: 'AI estimate',
+          publisher: base?.manual ? 'Manual location' : 'AI estimate',
         },
       }
     })

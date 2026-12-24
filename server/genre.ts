@@ -96,3 +96,26 @@ export const geography = z.object({
   places: z.array(z.string()).max(6),
   eventLocation: z.string().optional(),
 })
+
+export const shelves = ['News', 'Blogs', 'YouTube', 'Mastodon', 'Bluesky'] as const
+export function shelf(s: Source) {
+  if (s.shelf) return s.shelf
+  if (['YouTube', 'Mastodon', 'Bluesky'].includes(s.kind)) return s.kind
+  if (s.category === 'news') return 'News'
+  if (s.category === 'article' || s.category === 'opinion') return 'Blogs'
+  if (s.news_section !== 'auto') return 'News'
+  const { hostname, pathname } = new URL(s.url)
+  if (
+    /(^|\.)(substack\.com|medium\.com|hnrss\.org|blogspot\.com|wordpress\.com|simonwillison\.net)$/.test(
+      hostname,
+    ) ||
+    /^blogs?\./.test(hostname) ||
+    /\/(?:blogs?|newsletter|opinion|insights)(?:\/|$)/i.test(pathname) ||
+    /\b(?:blogs?|newsletter|opinion|essays?)\b/i.test(s.name)
+  )
+    return 'Blogs'
+  if (sourceSection(s) !== 'mixed') return 'News'
+  if (/news|nieuws|zeitung|nachrichten|\btimes\b|\bjournal\b/i.test(s.name + ' ' + hostname + pathname))
+    return 'News'
+  return s.volume >= 3 && !/\/feed\/?$/.test(pathname) ? 'News' : 'Blogs'
+}

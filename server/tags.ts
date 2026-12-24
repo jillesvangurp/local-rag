@@ -1,32 +1,16 @@
-import { sourceSection } from './genre.ts'
-import { source, story, run, type Source } from './db.ts'
-export const shelves = ['News', 'Blogs', 'YouTube', 'Mastodon', 'Bluesky'] as const
-export function shelf(s: Source) {
-  if (s.shelf) return s.shelf
-  if (['YouTube', 'Mastodon', 'Bluesky'].includes(s.kind)) return s.kind
-  if (s.category === 'news') return 'News'
-  if (s.category === 'article' || s.category === 'opinion') return 'Blogs'
-  if (s.news_section !== 'auto') return 'News'
-  const { hostname, pathname } = new URL(s.url)
-  if (
-    /(^|\.)(substack\.com|medium\.com|hnrss\.org|blogspot\.com|wordpress\.com|simonwillison\.net)$/.test(
-      hostname,
-    ) ||
-    /^blogs?\./.test(hostname) ||
-    /\/(?:blogs?|newsletter|opinion|insights)(?:\/|$)/i.test(pathname) ||
-    /\b(?:blogs?|newsletter|opinion|essays?)\b/i.test(s.name)
-  )
-    return 'Blogs'
-  if (sourceSection(s) !== 'mixed') return 'News'
-  if (/news|nieuws|zeitung|nachrichten|\btimes\b|\bjournal\b/i.test(s.name + ' ' + hostname + pathname))
-    return 'News'
-  return s.volume >= 3 && !/\/feed\/?$/.test(pathname) ? 'News' : 'Blogs'
+import { machineTags } from './editorial.ts'
+import { correctVote } from './votes.ts'
+import { source, story, one, run } from './db.ts'
+export const sharedTag = 'shared'
+export function isShared(item: { tags: string }) {
+  return JSON.parse(item.tags).includes(sharedTag)
 }
+export { shelf, shelves } from './genre.ts'
 export const normalize = (s: string) =>
   s.trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ').toLowerCase()
 export function tagsOf(tags: string, labels: string, overrides: string) {
   const values = new Set<string>(
-    [...JSON.parse(labels), ...JSON.parse(tags)].map(normalize).filter(Boolean),
+    [...JSON.parse(labels), ...machineTags(JSON.parse(tags))].map(normalize).filter(Boolean),
   )
   for (const [key, allowed] of Object.entries(JSON.parse(overrides))) {
     if (allowed) values.add(key)
@@ -50,5 +34,12 @@ export function editTag(target: 'story' | 'source', id: number, name: string, ac
   if (!row) throw Error('Unknown story')
   const edits = JSON.stringify({ ...JSON.parse(row.overrides), [tag]: action === 'add' })
   run('update stories set overrides=? where id=?', edits, id)
+  const log = one<{ id: number }>(
+    'select max(id) id from decision_log where story=? and fingerprint=? and version=?',
+    id,
+    row.fingerprint,
+    row.genre_version,
+  )
+  if (log?.id) correctVote(log.id, 'tag:' + tag, action === 'add' ? 'yes' : 'no')
   return { tags: tagsOf(row.tags, source(row.source)!.labels, edits) }
 }

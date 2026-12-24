@@ -1,5 +1,6 @@
-import { deskSchema } from './schema.ts'
-import type { SourceSection } from './genre.ts'
+import { postAttachments, postUri } from './bluesky.ts'
+import { deskSchema, learningSchema } from './schema.ts'
+import { shelf, type SourceSection } from './genre.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -30,6 +31,12 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS insights(story INTEGER REFERENCES stories(id) ON DELETE CASCADE,
   part TEXT, version TEXT, result TEXT, PRIMARY KEY(story,part));
  CREATE INDEX IF NOT EXISTS recent ON stories(published);
+ CREATE INDEX IF NOT EXISTS arrivals ON stories(arrived);
+ CREATE TABLE IF NOT EXISTS sync_log(
+  source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  recorded INTEGER NOT NULL, trigger_kind TEXT NOT NULL, outcome TEXT NOT NULL, added INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS sync_time ON sync_log(recorded);
+ CREATE INDEX IF NOT EXISTS sync_source ON sync_log(source,recorded);
  CREATE TABLE IF NOT EXISTS topics(name TEXT PRIMARY KEY COLLATE NOCASE, vector TEXT, encoder TEXT);
  CREATE TABLE IF NOT EXISTS history(source INTEGER, url TEXT, expires INTEGER, PRIMARY KEY(source,url));
 `)
@@ -38,12 +45,14 @@ INSERT INTO firefox(profile,updated,error) SELECT '',0,'' WHERE NOT EXISTS (SELE
 for (const [table, fields] of Object.entries({
   firefox: ['bookmark TEXT'],
   sources: [
+    'shared_limit INTEGER DEFAULT -1',
     'newsroom TEXT',
     'newsroom_override TEXT',
     "shelf TEXT DEFAULT ''",
     "news_section TEXT NOT NULL DEFAULT 'auto'",
     "labels TEXT DEFAULT '[]'",
     'succeeded INTEGER DEFAULT 0',
+    'interval_minutes INTEGER NOT NULL DEFAULT 0',
     'retry_after INTEGER DEFAULT 0',
     "category TEXT DEFAULT 'auto'",
     'cutoff INTEGER DEFAULT 0',
@@ -53,12 +62,20 @@ for (const [table, fields] of Object.entries({
   ],
   stories: [
     'audio INTEGER DEFAULT 0',
+    'gallery TEXT',
+    'feed_links TEXT',
+    'bsky_links TEXT',
+    "feed_summary TEXT NOT NULL DEFAULT ''",
     "section TEXT DEFAULT ''",
     "author TEXT DEFAULT ''",
     "sections TEXT DEFAULT ''",
     "coordinates TEXT DEFAULT ''",
     "geography TEXT DEFAULT 'null'",
     "genre TEXT DEFAULT ''",
+    "genre_detail TEXT NOT NULL DEFAULT ''",
+    'genre_confidence REAL',
+    "read_priority TEXT NOT NULL DEFAULT ''",
+    'read_confidence REAL NOT NULL DEFAULT 0',
     "genre_version TEXT DEFAULT ''",
     "overrides TEXT DEFAULT '{}'",
     'visited INTEGER DEFAULT 0',
@@ -79,6 +96,7 @@ db.function('youtube_short', { deterministic: true }, (url, title, excerpt) =>
 db.exec(`create temp view readable as select * from stories
   where case when url like '%youtu%' then not youtube_short(url,title,excerpt) else 1 end`)
 db.exec(deskSchema)
+db.exec(learningSchema)
 export const all = <T>(q: string, ...args: SQLInputValue[]) => db.prepare(q).all(...args) as T[]
 export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
@@ -107,14 +125,22 @@ export type Source = {
   checked: number
   retry_after: number
   succeeded: number
+  interval_minutes: number
   due: number
   error: string
   failures: number
   active: number
 }
-export type Story = Omit<Entry, 'audio'> & {
+export type Story = Omit<Entry, 'audio' | 'feedSummary' | 'guid' | 'postLinks'> & {
+  gallery: string | null
+  feed_summary: string
   audio: number
   genre: string
+  genre_detail: string
+  genre_confidence: number | null
+  read_priority: string
+  read_confidence: number
+  genre_version: string
   coordinates: string
   geography: string
   author: string
@@ -146,17 +172,17 @@ export const source = (id: number) => one<Source>('select * from sources where i
 export const story = (id: number) => one<Story>('select * from readable where id=?', id)
 export const sources = () =>
   all<Source>('select * from sources where active=1 order by name collate nocase')
+export function eligibleEntry(e: Entry, now: number) {
+  return e.published >= now - 90 * day && !isYouTubeShort(e.url, e.title, e.excerpt)
+}
 export function ingest(id: number, entries: Entry[]) {
   const cutoff = source(id)?.cutoff || 0
   let added = 0
   const now = Date.now()
   for (const e of entries) {
-    if (
-      isYouTubeShort(e.url, e.title, e.excerpt) ||
-      e.published < now - 90 * day ||
-      one('select 1 from history where source=? and url=?', id, e.url)
-    )
+    if (!eligibleEntry(e, now) || one('select 1 from history where source=? and url=?', id, e.url))
       continue
+    const feedLinks = e.postLinks ? JSON.stringify(e.postLinks) : null
     const fingerprint = hash(e.title + '\n' + e.excerpt)
     const old = one<Pick<Story, 'id' | 'fingerprint'>>(
       'select id,fingerprint from stories where source=? and url=?',
@@ -164,6 +190,21 @@ export function ingest(id: number, entries: Entry[]) {
       e.url,
     )
     if (old) {
+      if (feedLinks !== null || old.fingerprint !== fingerprint)
+        run(
+          'update stories set feed_links=? where id=? and feed_links is not ?',
+          feedLinks,
+          old.id,
+          feedLinks,
+        )
+      if (e.feedSummary !== undefined || old.fingerprint !== fingerprint)
+        run(
+          `update stories set feed_summary=?, genre_version='', read_priority='', read_confidence=0
+           where id=? and feed_summary<>?`,
+          e.feedSummary || '',
+          old.id,
+          e.feedSummary || '',
+        )
       if (e.author !== undefined || e.sections !== undefined || e.coordinates !== undefined)
         run(
           'update stories set author=coalesce(?,author),sections=coalesce(?,sections),coordinates=coalesce(?,coordinates) where id=? and (author<>? or sections<>? or coordinates<>?)',
@@ -193,7 +234,7 @@ export function ingest(id: number, entries: Entry[]) {
         run('delete from source_links where story=?', old.id)
         run('delete from offline_images where story=?', old.id)
         run(
-          `update stories set title=?,excerpt=?,image=?,media=?,section=?,genre='',genre_version='',geography='null',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
+          `update stories set title=?,excerpt=?,image=?,gallery=null,bsky_links=null,media=?,section=?,genre='',genre_detail='',genre_confidence=null,genre_version='',read_priority='',read_confidence=0,geography='null',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
           e.title,
           e.excerpt,
           e.image,
@@ -207,7 +248,7 @@ export function ingest(id: number, entries: Entry[]) {
       continue
     }
     const inserted = run(
-      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped,audio,author,sections,coordinates) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `insert into stories(source,title,url,excerpt,image,media,section,published,arrived,fingerprint,skipped,audio,author,sections,coordinates,feed_summary,feed_links) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       e.title,
       e.url,
@@ -223,6 +264,8 @@ export function ingest(id: number, entries: Entry[]) {
       e.author || '',
       e.sections || '',
       e.coordinates || '',
+      e.feedSummary || '',
+      feedLinks,
     )
     if (e.seconds)
       run('insert into media_index(story,duration) values(?,?)', inserted.lastInsertRowid, e.seconds)
@@ -231,14 +274,68 @@ export function ingest(id: number, entries: Entry[]) {
   return added
 }
 
+// NULL means a lookup is pending. Revisit recent pre-link galleries once.
+export async function loadPostAttachments(
+  id: number,
+  feed: string,
+  entries: Entry[],
+  get = postAttachments,
+) {
+  const guids = new Map(entries.map((e) => [e.url, e.guid]))
+  const pending = all<Pick<Story, 'id' | 'url' | 'fingerprint'>>(
+    `select id,url,fingerprint from stories where source=? and
+     (gallery is null or (bsky_links is null and published>=?)) order by published desc`,
+    id,
+    Date.now() - 30 * day,
+  )
+  const posts = pending.flatMap((s) => {
+    const uri = postUri(feed, s.url, guids.get(s.url))
+    return uri ? [{ ...s, uri }] : []
+  })
+  if (!posts.length) return
+  const results = await get(posts.map((s) => s.uri))
+  for (const post of posts) {
+    const result = results.get(post.uri)
+    if (!result) continue
+    run(
+      'update stories set gallery=?,bsky_links=?,image=coalesce(?,image) where id=? and fingerprint=? and bsky_links is null',
+      JSON.stringify(result.images),
+      JSON.stringify(result.links),
+      result.images[0]?.fullsize ?? null,
+      post.id,
+      post.fingerprint,
+    )
+  }
+}
+
 type FeedResult = NonNullable<Awaited<ReturnType<typeof fetchFeed>>>
-function store(id: number, f: FeedResult) {
+// A 304 means nothing changed this time. Keep the same cadence as a full feed.
+export function checkInterval(s: Source) {
+  if (s.interval_minutes) return s.interval_minutes * 60000
+  const news = (s.kind === 'RSS' || s.kind === 'Atom') && shelf(s) === 'News'
+  if (s.volume >= 8) return (news ? 10 : 30) * 60000
+  if (s.volume > 1) return (news ? 30 : 60) * 60000
+  return 180 * 60000
+}
+// An interval edit applies from the last check, without cancelling a failure backoff.
+export function setIntervalMinutes(id: number, minutes: number) {
+  const s = source(id)!
+  const due = s.checked + checkInterval({ ...s, interval_minutes: minutes })
+  run(
+    "update sources set interval_minutes=?,due=case when error='' then max(retry_after,?) else due end where id=?",
+    minutes,
+    due,
+    id,
+  )
+}
+async function store(id: number, f: FeedResult) {
   const now = Date.now()
   const times = f.entries.map((e) => e.published)
   const sample = times.sort((a, b) => b - a).slice(0, 12)
   const span = sample.length ? (Math.max(...sample) - Math.min(...sample)) / day : 0
   const volume = sample.length / Math.max(1, span)
   const added = ingest(id, f.entries)
+  if (f.kind === 'Bluesky') await loadPostAttachments(id, f.url, f.entries)
   run(
     'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=max(retry_after,?),failures=0,error=? where id=?',
     volume,
@@ -246,7 +343,7 @@ function store(id: number, f: FeedResult) {
     f.modified,
     now,
     now,
-    now + (volume >= 8 ? 30 : volume > 1 ? 60 : 180) * 60000,
+    now + checkInterval({ ...source(id)!, volume }),
     '',
     id,
   )
@@ -283,7 +380,7 @@ export async function follow(
     newsSection ?? null,
     id,
   )
-  const added = store(id, f)
+  const added = await store(id, f)
   if (fresh) catchUp(id)
   return { id, name: source(id)!.name, added }
 }
@@ -327,13 +424,14 @@ async function update(s: Source) {
       mastodon: s.kind === 'Mastodon',
       pause: pauseInstance,
     })
-    if (f) return store(s.id, f)
+    if (f) return await store(s.id, f)
+    if (s.kind === 'Bluesky') await loadPostAttachments(s.id, s.url, [])
     const now = Date.now()
     run(
       "update sources set checked=?,succeeded=?,due=max(retry_after,?),failures=0,error='' where id=?",
       now,
       now,
-      now + (s.volume >= 8 ? 30 : 180) * 60000,
+      now + checkInterval(source(s.id)!),
       s.id,
     )
   } catch (error) {
@@ -352,10 +450,12 @@ export async function refresh(
   id?: number,
   force = false,
   report?: (checked: number, total: number, added: number, deferred: number) => void,
+  trigger = id ? 'single' : force ? 'all' : 'scheduled',
 ) {
   const pending = sources().filter(
     (s) => s.kind !== 'Clip' && (!id || id === s.id) && (force || s.due <= Date.now()),
   )
+  const attempted = new Set(pending.map((s) => s.id))
   const total = pending.length
   const deferred = new Set<number>()
   let checked = 0
@@ -367,7 +467,27 @@ export async function refresh(
       if (!jobs.has(key))
         jobs.set(
           key,
-          update(s).finally(() => jobs.delete(key)),
+          update(s)
+            .then((count) => {
+              const outcome =
+                count === null
+                  ? 'deferred'
+                  : source(key)?.error
+                    ? 'failed'
+                    : count
+                      ? 'added'
+                      : 'unchanged'
+              run(
+                'insert into sync_log values(?,?,?,?,?)',
+                key,
+                Date.now(),
+                trigger,
+                outcome,
+                count ?? 0,
+              )
+              return count
+            })
+            .finally(() => jobs.delete(key)),
         )
       const count = await jobs.get(key)!
       if (count === null) deferred.add(key)
@@ -379,12 +499,13 @@ export async function refresh(
     added,
     ...(deferred.size ? { deferred: deferred.size } : {}),
     errors: sources()
-      .filter((s) => s.error && !deferred.has(s.id) && (!id || s.id === id))
+      .filter((s) => s.error && !deferred.has(s.id) && attempted.has(s.id))
       .map((s) => s.name + ' (' + s.kind + ') · ' + s.error),
   }
 }
 export function prune(now = Date.now()) {
   run('delete from history where expires<?', now)
+  run('delete from sync_log where recorded<?', now - 30 * day)
   run(`update stories set body='',links='[]' where saved=0 and arrived<? and body!=''`, now - 30 * day)
   const expired =
     'saved=0 and (seen>0 or visited=1 or skipped>0 or source not in (select id from sources where manual_priority=5 and active=1)) and (arrived<? or ((seen>0 or visited=1 or skipped>0) and arrived<?)) and voted<?'

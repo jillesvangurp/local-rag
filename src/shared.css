@@ -1,0 +1,90 @@
+.shared {
+  max-width: 840px;
+  overflow-wrap: anywhere;
+}
+.shared h1 {
+  margin-bottom: 10px;
+}
+.shared-settings {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  margin-bottom: 18px;
+  padding: 14px;
+}
+.shared-settings input {
+  width: 100%;
+  margin: 12px 0;
+}
+.shared-accounts {
+  max-height: 38vh;
+  overflow: auto;
+}
+.shared-accounts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--rule);
+  padding: 8px 0;
+}
+.shared-accounts button {
+  display: grid;
+  gap: 1px;
+  text-align: left;
+}
+.shared-accounts select {
+  flex-shrink: 0;
+}
+.shared-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 18px 0;
+}
+.shared-link > small {
+  display: flex;
+  gap: 5px;
+  white-space: nowrap;
+}
+.shared-link > small span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--green);
+}
+.shared-link > a {
+  width: fit-content;
+  max-width: 100%;
+  align-items: baseline;
+  color: var(--ink);
+}
+.shared-link strong {
+  font: 620 22px/1.22 var(--serif);
+  letter-spacing: -0.02em;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.shared-link > a:hover {
+  color: var(--green);
+}
+.shared-link p {
+  color: var(--quiet);
+}
+.shared-by {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.shared-by a {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 4px 9px;
+  background: var(--tint);
+  border-radius: 8px;
+}
+.shared-by a:hover {
+  text-decoration: underline;
+}

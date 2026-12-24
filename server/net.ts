@@ -90,7 +90,7 @@ async function downloadOnce(url: string, u: URL, headers: Record<string, string>
         lookup: (_host, _opts, cb) => cb(null, ip.address, ip.family),
         agent: false,
         signal: AbortSignal.timeout(audio ? 180000 : 14000),
-        headers: { 'User-Agent': 'NewsAgent/1.0 (personal feed reader)', Accept: '*/*', ...headers },
+        headers: { 'User-Agent': 'LocalRag/1.0 (personal feed reader)', Accept: '*/*', ...headers },
       },
       (res) => {
         const status = res.statusCode || 0

@@ -1,3 +1,4 @@
+import { DecisionDetails } from './learning.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { type Card, tool, request } from './client.ts'
 import { Task, gradeNames, signalNames, useLoad, Links, pages, type Nav } from './desk.tsx'
@@ -15,7 +16,7 @@ export function ArticleExtras({ item, nav }: { item: Card; nav: Nav }) {
   const [grade, show] = useState<Assessment>()
   const [originals, found] = useState<Awaited<ReturnType<typeof original>>>()
   const [links, sourceLinks] = useState<ReturnType<typeof outlinks>>()
-  const [target, select] = useState(localStorage.translation || 'English')
+  const target = 'English'
   const [translation, result] = useState<Awaited<ReturnType<typeof translate>>>()
   const [state, mode] = useState(item.state)
   useEffect(() => {
@@ -85,8 +86,8 @@ export function ArticleExtras({ item, nav }: { item: Card; nav: Nav }) {
         </summary>
         <p className="note">
           {grade || item.assessed
-            ? 'Qwen assessment · estimates, not fact checking'
-            : 'Preliminary estimates · Qwen can examine the available text'}
+            ? 'AI assessment · estimates only'
+            : 'Preliminary estimates · AI can examine the available text'}
         </p>
         <div className="grades">
           {Object.entries(gradeNames).map(([k, name]) => {
@@ -107,37 +108,13 @@ export function ArticleExtras({ item, nav }: { item: Card; nav: Nav }) {
             nav.update()
           }}
         >
-          Assess with Qwen
+          Assess with AI
         </Task>
       </details>
+      <DecisionDetails key={id} id={id} update={() => nav.update()} />
       <details>
-        <summary>Translate · {item.language.toUpperCase()}</summary>
+        <summary>Translate to English · {item.language.toUpperCase()}</summary>
         <div className="desk-controls">
-          <select
-            aria-label="Translate to"
-            value={target}
-            onChange={(e) => {
-              select(e.target.value)
-              localStorage.translation = e.target.value
-              result(undefined)
-            }}
-          >
-            {[
-              'English',
-              'Dutch',
-              'German',
-              'French',
-              'Spanish',
-              'Italian',
-              'Portuguese',
-              'Polish',
-              'Ukrainian',
-              'Japanese',
-              'Chinese',
-            ].map((l) => (
-              <option key={l}>{l}</option>
-            ))}
-          </select>
           {['headline', 'summary', 'full'].map((part) => (
             <Task key={part} run={async () => result(await tool('translate', { id, target, part }))}>
               {part === 'full' ? 'Full text' : part === 'headline' ? 'Headline' : 'Summary'}

@@ -1,16 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, RefreshCw, X, AlertCircle } from 'lucide-react'
-import type { RefreshStatus } from '../server/refresh.ts'
-import { request, tool, type Publisher } from './client.ts'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import {
+  CheckCircle2,
+  RefreshCw,
+  X,
+  AlertCircle,
+  CloudDownload,
+  Activity,
+  ChevronDown,
+  RotateCw,
+} from 'lucide-react'
+import type { SyncStatus } from '../server/refresh.ts'
+import { age, request, tool, type Publisher } from './client.ts'
 
 const added = (n: number) => n + (n === 1 ? ' new story' : ' new stories')
 const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
+const intervals = [5, 10, 15, 30, 60, 180, 360, 720, 1440, 10080, 43200]
+export function duration(minutes: number) {
+  if (minutes % 1440 === 0) return minutes === 1440 ? '1 day' : minutes / 1440 + ' days'
+  if (minutes % 60 === 0) return minutes === 60 ? '1 hour' : minutes / 60 + ' hours'
+  return minutes + ' min'
+}
 export function SourceRefresh({
+  change,
   source,
   reload,
   compact = false,
   refreshing,
 }: {
+  change: (name: string, args: object) => Promise<void>
   source: Publisher
   reload: () => void
   compact?: boolean
@@ -39,7 +56,7 @@ export function SourceRefresh({
       else if (!result.errors.length) setMessage(added(result.added))
       reload()
     } catch {
-      setMessage('Could not reach News Agent')
+      setMessage('Could not reach Local Rag')
     } finally {
       setPending(false)
     }
@@ -49,11 +66,30 @@ export function SourceRefresh({
     const timer = setTimeout(() => setMessage(''), 6000)
     return () => clearTimeout(timer)
   }, [message])
+  if (source.kind === 'Clip') return null
   const last = source.succeeded
     ? 'Refreshed ' + stamp.format(source.succeeded)
     : 'No successful check recorded'
   return (
     <div className={'source-refresh' + (compact ? ' compact-check' : '')}>
+      <label className="source-group">
+        Check every
+        <select
+          className="shelf-choice"
+          aria-label={'Update frequency for ' + source.name}
+          value={source.intervalMinutes}
+          onChange={(e) =>
+            change('edit_source', { id: source.id, intervalMinutes: Number(e.target.value) })
+          }
+        >
+          <option value="0">Auto · {duration(source.effectiveMinutes)}</option>
+          {[...new Set([...intervals, source.intervalMinutes])].filter(Boolean).map((minutes) => (
+            <option value={minutes} key={minutes}>
+              {duration(minutes)}
+            </option>
+          ))}
+        </select>
+      </label>
       <span title={source.due ? 'Next scheduled check · ' + stamp.format(source.due) : ''}>
         {source.error && source.checked ? (
           <span className="error">Failed {stamp.format(source.checked)} · </span>
@@ -75,90 +111,135 @@ export function SourceRefresh({
   )
 }
 
-export function RefreshAll({
+export function SyncControls({
+  dashboard,
+  since,
   reload,
   onRunning,
 }: {
-  reload: () => void
+  dashboard: () => void
+  since?: number
+  reload: (manual: boolean) => void
   onRunning: (running: boolean) => void
 }) {
-  const [job, setJob] = useState<RefreshStatus>()
+  const [job, setJob] = useState<SyncStatus>()
   const [visible, show] = useState(false)
   const [problem, setProblem] = useState('')
   const [starting, start] = useState(false)
-  const previous = useRef<RefreshStatus | undefined>(undefined)
+  const container = useRef<HTMLDivElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
   const version = useRef(0)
   const running = !!job?.running
-  async function check(begin = false) {
+  const arrivals = job?.since === since ? job?.arrivals || 0 : 0
+  const last = job?.lastCheck || 0
+  const issues = job && (job.errors.length > 0 || job.warnings.length > 0)
+  const label = problem ? 'Offline' : last ? 'Last sync ' + age(last).toLowerCase() : 'No sync yet'
+  async function check(mode?: 'due' | 'all') {
     const seq = ++version.current
-    if (begin) {
+    if (mode) {
       start(true)
-      setJob(undefined)
       show(true)
       setProblem('')
     }
     try {
-      const next = await request<RefreshStatus>('refresh', begin ? {} : undefined)
+      const next = await request<SyncStatus>(
+        !mode && since !== undefined ? 'refresh?since=' + since : 'refresh',
+        mode ? { mode, since } : undefined,
+      )
       if (seq !== version.current) return
-      const old = previous.current
-      previous.current = next
-      if (
-        next.running ||
-        old?.running ||
-        begin ||
-        (old && next.started && next.started !== old.started)
-      ) {
-        setProblem('')
-        setJob(next)
-        onRunning(next.running)
-        if (next.running && next.started !== old?.started) show(true)
-        if (!next.running) {
-          if (!next.started) setProblem('Refresh interrupted. Try again.')
-          reload()
-        }
-      }
+      setProblem('')
+      setJob(next)
+      onRunning(next.running)
+      // Background sync never interrupts the reading position or opens a panel.
+      if (next.running && next.mode !== 'scheduled' && next.started !== job?.started) show(true)
+      if (!next.running && next.mode === 'all' && (mode || job?.running)) reload(false)
     } catch {
-      if (seq === version.current && (begin || previous.current?.running))
-        setProblem(
-          begin ? 'Could not start refresh. Try again.' : 'Could not reach News Agent. Retrying…',
-        )
+      if (seq === version.current)
+        setProblem(mode ? 'Could not start sync. Try again.' : 'Could not reach Local Rag. Retrying…')
     } finally {
-      if (begin) start(false)
+      if (mode) start(false)
     }
   }
+  const poll = useEffectEvent(() => {
+    if (!starting && document.visibilityState === 'visible') void check()
+  })
   useEffect(() => {
-    void check()
+    if (since !== undefined) poll()
     return () => {
       ++version.current
     }
-  }, [])
+  }, [since])
   useEffect(() => {
-    if (starting) return
-    const poll = () => {
-      if (document.visibilityState === 'visible') void check()
-    }
     const timer = setInterval(poll, running ? 1000 : 10000)
     document.addEventListener('visibilitychange', poll)
     return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', poll)
     }
-  }, [running, starting, problem])
-  const issues = job && (job.errors.length > 0 || job.warnings.length > 0)
+  }, [running])
+  useEffect(() => {
+    if (!visible) return
+    function outside(e: PointerEvent) {
+      if (!container.current?.contains(e.target as Node)) show(false)
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      show(false)
+      toggle.current?.focus()
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [visible])
   return (
-    <>
+    <div className="sync-controls" ref={container}>
       <button
-        className="outline refresh-all"
-        aria-label={running ? 'Show refresh progress' : 'Refresh all'}
-        disabled={starting}
-        title={running ? 'Show refresh progress' : 'Check every active source now'}
-        onClick={() => (running ? show(true) : void check(true))}
+        className="reload-stories"
+        disabled={!arrivals}
+        aria-label={arrivals ? 'Reload · ' + added(arrivals) : 'Reload stories'}
+        title={arrivals ? added(arrivals) + ' in your library' : 'No new stories'}
+        onClick={() => {
+          show(false)
+          reload(true)
+        }}
       >
-        <RefreshCw className={running || starting ? 'spin' : ''} />
-        <span>{running ? job.checked + ' / ' + job.total : 'Refresh all'}</span>
+        <RotateCw />
+        <span>{arrivals ? arrivals + ' new' : 'Reload'}</span>
       </button>
+      <div className="sync-group">
+        <button
+          className="sync-now"
+          aria-label={running ? 'Show refresh progress' : 'Sync now'}
+          disabled={starting}
+          title={running ? 'Show refresh progress' : 'Check only sources due now'}
+          onClick={() => (running ? show(true) : void check('due'))}
+        >
+          {running || starting ? <RefreshCw className="spin" /> : <CloudDownload />}
+          <span>
+            {running ? 'Syncing ' + job.checked + ' / ' + job.total : 'Sync now'}
+            <small className={issues || problem ? 'error' : ''}>
+              {issues && !problem ? '⚠ ' : ''}
+              {label}
+            </small>
+          </span>
+        </button>
+        <button
+          className="sync-menu"
+          ref={toggle}
+          title="Sync status and options"
+          aria-label="Sync status and options"
+          aria-expanded={visible}
+          onClick={() => show(!visible)}
+        >
+          <ChevronDown />
+        </button>
+      </div>
       {visible && (
-        <section className="refresh-panel" aria-label="Refresh progress">
+        <section className="refresh-panel" aria-label="Sync status">
           <div className="refresh-title">
             {problem || issues ? (
               <AlertCircle />
@@ -167,7 +248,9 @@ export function RefreshAll({
             ) : (
               <CheckCircle2 />
             )}
-            <strong role="status">{starting ? 'Starting refresh…' : problem || job?.phase}</strong>
+            <strong role="status">
+              {starting ? 'Starting sync…' : problem || job?.phase || 'Sync status'}
+            </strong>
             <button
               className="icon"
               aria-label={running ? 'Hide refresh progress' : 'Dismiss refresh'}
@@ -181,9 +264,12 @@ export function RefreshAll({
               {running && (
                 <progress aria-label="Sources processed" max={job.total || 1} value={job.checked} />
               )}
-              <p>
-                {job.checked} of {job.total} sources · {added(job.added)}
-              </p>
+              {!!last && <p>Last sync · {stamp.format(last)}</p>}
+              {!!job.total && (
+                <p>
+                  {job.checked} of {job.total} sources · {added(job.added)}
+                </p>
+              )}
               {!!job.deferred && <p>{job.deferred} deferred · recently checked or waiting to retry</p>}
               {!!job.errors.length && (
                 <details>
@@ -200,10 +286,36 @@ export function RefreshAll({
                   {w}
                 </p>
               ))}
+              {!running && (
+                <p>
+                  {job.dueCount
+                    ? job.dueCount + ' due now'
+                    : job.nextCheck
+                      ? 'Next check · ' + stamp.format(job.nextCheck)
+                      : 'No feeds scheduled'}
+                </p>
+              )}
             </>
           )}
+          <button
+            className="sync-report"
+            onClick={() => {
+              show(false)
+              dashboard()
+            }}
+          >
+            <Activity />
+            Sync dashboard
+          </button>
+          <button
+            className="refresh-all"
+            disabled={starting || running}
+            onClick={() => void check('all')}
+          >
+            <RefreshCw /> Refresh all
+          </button>
         </section>
       )}
-    </>
+    </div>
   )
 }
