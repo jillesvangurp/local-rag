@@ -139,7 +139,7 @@ function library() {
       v: vec(s),
       publisher,
       type,
-      coverage: type === 'news' ? coverage(s, publisher.newsSection) : null,
+      coverage: type === 'news' ? coverage(s, publisher.newsSection, publisher.news_section) : null,
     }
   })
   const articleTags = new Map(

@@ -54,7 +54,8 @@ const aliases = {
   technology: 'tech|technik|technologie|techniek|tech news|technology news|computing',
   science: 'wissenschaft|wetenschap|research',
   energy: 'energie|electricity',
-  'clean power': 'renewable energy|renewables|solar power|wind power|erneuerbare energien',
+  'clean power':
+    'renewable energy|renewables|solar power|solar energy|wind power|wind energy|erneuerbare energien',
   climate: 'environment|klima|klimaat|milieu|umwelt|climate change',
   transport: 'verkehr|vervoer|transportation|rail transport',
   aviation: 'luchtvaart|luftfahrt',
@@ -73,7 +74,7 @@ const aliases = {
   safety: 'public safety|accidents|ongevallen',
   weather: 'weer|wetter',
   wind: 'wind speeds',
-  trains: 'railways|spoorwegen',
+  trains: 'railways|spoorwegen|trains / rail',
   games: 'puzzles|gaming|games and puzzles',
   education: 'bildung|onderwijs',
   housing: 'immobilien|woningmarkt',
@@ -133,11 +134,14 @@ const headlineSubjects: [keyof typeof aliases, RegExp][] = [
   ['open source', /\bopen[ -]source\b/i],
   [
     'cybersecurity',
-    /\b(ransomware|malware|cyber[ -]?(attack|security|aanval|angriff)|data breach|datalek)\b/i,
+    /\b(ransomware|malware|cyber[ -]?(attack|security|aanval|angriff)|hackerangriffe?|data breach|datalek)\b/i,
   ],
   ['electric vehicles', /\b(EVs?|electric (cars?|vehicles?|trucks?)|elektroautos?)\b/i],
   ['space', /\b(SpaceX|Starship|spaceflight|lunar lander|raumfahrt)\b/i],
-  ['clean power', /\b(solar power|wind farms?|renewable energy|windenergie|zonne-energie)\b/i],
+  [
+    'clean power',
+    /\b(solar (?:power|energy|panels?)|wind (?:farms?|power|energy)|renewable energy|windenergie|zonne-energie)\b/i,
+  ],
 ]
 export const headlineTags = (title: string) =>
   headlineSubjects.filter(([, pattern]) => pattern.test(title)).map(([tag]) => tag)

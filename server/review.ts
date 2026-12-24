@@ -5,7 +5,7 @@ import { choices, materialize } from './decisions.ts'
 import { all, db, day, one, run, story } from './db.ts'
 import { decisionModel, model } from './models.ts'
 import { version, type StoredRule } from './rules.ts'
-import { propose, type Proposal } from './patterns.ts'
+import { propose, reviewOptions, type Proposal } from './patterns.ts'
 
 export function pending(limit = 10) {
   return all<{
@@ -153,7 +153,7 @@ const selection = z.strictObject({
   retire: z.array(z.number().int().positive()).max(12),
 })
 export async function maintainRules(candidates: Proposal[], current: () => boolean) {
-  const options = candidates.slice(0, 24)
+  const options = reviewOptions(candidates)
   const stale = all<StoredRule>(
     `select * from learned_rules where version=? and state='suspended' order by id limit 12`,
     version(decisionModel),

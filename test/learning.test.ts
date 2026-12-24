@@ -6,8 +6,8 @@ const { ingest, db, run, story, day } = await import('../server/db.ts')
 const { classifyHeadlines } = await import('../server/decisions.ts')
 const { changeLearning, correct, explain, learn, learningStatus } = await import('../server/learning.ts')
 const { version, plan } = await import('../server/rules.ts')
-const { decide, trust } = await import('../server/votes.ts')
-const { discover, propose } = await import('../server/patterns.ts')
+const { decide, hints, trust } = await import('../server/votes.ts')
+const { discover, propose, reviewOptions } = await import('../server/patterns.ts')
 const { arbitrate } = await import('../server/review.ts')
 const { editTag } = await import('../server/tags.ts')
 const { summarize } = await import('../server/ai.ts')
@@ -186,6 +186,65 @@ test('statistics and teacher can only propose observed patterns and never activa
   run("update learned_rules set version='old'")
   assert.equal(plan(story(1)!, ['genre'], {}, false).rules.length, 0)
 })
+test('regional politics is still a topic without a blanket world vote', () => {
+  ingest(1, [{ ...entry(1, 'politik'), sections: 'Politik' }])
+  const fields = ['scope', 'topic']
+  assert.equal(hints(story(1)!, fields).scope.URL, 'world')
+  assert.deepEqual(hints(story(1)!, fields, true), { topic: { RSS: 'politics', URL: 'politics' } })
+})
+
+test('headline aliases and later feed labels challenge learned exclusions', async (t) => {
+  ingest(1, [
+    { ...entry(1), title: 'Gericht verbietet KI-Brillen' },
+    { ...entry(2), title: 'An AI boom', sections: 'Policy & Politics\nAI' },
+    { ...entry(3), sections: 'Uncategorized\nLLM' },
+    { ...entry(4), title: 'Kinder spielen im Park' },
+  ])
+  run("insert into topics(name) values ('Artificial intelligence')")
+  run("update stories set fingerprint='00000001'||id")
+  rule('tag:artificial intelligence', 'no')
+  run("update learned_rules set state='active',created=0")
+  const asked: boolean[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const { questions } = JSON.parse(String(init.body))
+    asked.push(!!questions.tag0)
+    const { answers } = await response().json()
+    return Response.json({ answers: { ...answers, tag0: { type: 'noul', noul: 0.1 } } })
+  })
+  await classifyHeadlines()
+  assert.deepEqual(asked, [true, true, true, false])
+  const tag = (id: number) => explain(id).find((d) => d.field === 'tag:artificial intelligence')!
+  assert.equal(tag(1).votes['Topic text'], 'yes')
+  assert.equal(tag(2).disputed, 1)
+  assert.equal(tag(3).votes.RSS, 'yes')
+  assert.equal(tag(4).votes.Classifier, undefined)
+})
+
+test('review candidates give smaller publishers and positive rules a turn', () => {
+  const proposal = (source: number, value: string) => ({
+    source,
+    field: 'tag:energy',
+    value,
+    pattern: 'whole feed',
+    exception: '',
+    support: 20,
+    agreed: 20,
+    name: 'Source',
+    examples: [],
+    misses: [],
+    exceptions: [],
+  })
+  const negatives = Array.from({ length: 30 }, (_, i) => ({
+    ...proposal(1, 'no'),
+    pattern: 'category ' + i,
+  }))
+  const positive = proposal(1, 'yes')
+  const small = proposal(2, 'yes')
+  const options = reviewOptions([...negatives, positive, small])
+  assert.equal(options.length, 24)
+  assert.deepEqual(options.slice(0, 3), [positive, small, negatives[0]])
+})
+
 test('tag edits correct the tracked topic by name and suspend conflicting rules', async (t) => {
   ingest(1, [entry(1)])
   run("insert into topics(name) values ('Climate')")

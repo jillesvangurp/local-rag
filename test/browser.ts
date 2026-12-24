@@ -282,6 +282,8 @@ try {
       .waitFor()
     await page.getByTitle('Manage sources').click()
     assert.equal(await section.inputValue(), 'technology')
+    await section.selectOption('local')
+    await section.locator('option:checked').filter({ hasText: 'Local' }).waitFor({ state: 'attached' })
     await section.selectOption('auto')
     await section
       .locator('option:checked')

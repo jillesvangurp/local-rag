@@ -36,3 +36,9 @@ The follow-up comparison used the expanded topic choices on 114 stories. Precisi
 D3.1 Nano got 81 of 88 assigned tags right and used about 2.6 GB. Its higher precision justified the extra latency for scheduled classification. D1 remained attractive for machines with less capacity. The reader adopted D3.1 Nano with the expanded categories.
 
 These timings cover individual decision requests. The [Qwen batching experiment](qwen-batching.md) used a generative model with different instructions and JSON output. Its speedup is relative to individual Qwen requests.
+
+## What learned rules skipped on 24 December 2026
+
+The local D3.1 Nano v3 decision log contained 5,648 classifications with recorded question counts. Rules skipped 582 of 38,199 questions (1.5%) across 490 requests. Every request still ran. All seven active rules predicted that a tracked topic was absent. The counts measure work omitted within batches. They give no estimate of elapsed time saved.
+
+Replaying rule selection on the same 448 candidates showed why exclusions dominated. Of those candidates, 390 predicted a missing tag. Taking the first 24 by support gave the reviewer 24 exclusions from five subscriptions. Taking one candidate per subscription per round and preferring other predictions within each round gave it four exclusions and 20 other candidates from 24 subscriptions. This measures the mix presented for review. Promotion still depends on future observations, and model agreement alone cannot establish accuracy.

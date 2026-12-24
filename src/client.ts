@@ -34,6 +34,7 @@ export const sourceSections = {
   mixed: 'Mixed',
   technology: newsSections.technology,
   world: newsSections.world,
+  local: newsSections.local,
   other: newsSections.other,
 }
 export const types: Record<string, string> = {

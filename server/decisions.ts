@@ -1,6 +1,6 @@
 import countries from 'world-countries'
 import { z } from 'zod'
-import { areas } from './areas.ts'
+import { areas, regionalDesk } from './areas.ts'
 import { all, day, db, run, sources, type Story } from './db.ts'
 import { baseType, explicitGenre } from './genre.ts'
 import { decisionModel, local } from './models.ts'
@@ -121,7 +121,8 @@ export async function classifyHeadlines(limit = 32, archive?: Archive) {
         all<{ name: string }>('select name from topics order by rowid desc limit 6').map((t) => t.name),
         6,
       )
-  const names = [...areas(), ...nations].map((a) => ({
+  const followed = areas()
+  const names = [...followed, ...nations].map((a) => ({
     name: a.name,
     terms: [a.name, ...a.aliases].map(words),
   }))
@@ -174,7 +175,11 @@ export async function classifyHeadlines(limit = 32, archive?: Archive) {
     const keys = Object.keys(questions)
       .map(keyOf)
       .filter((k) => !manual[k])
-    const signals = hints(s, keys)
+    const signals = hints(
+      s,
+      keys,
+      reportPossible && regionalDesk(followed, s.source, publisher.news_section),
+    )
     const resolution = plan(s, keys, signals)
     const { applied } = resolution
     const pending = Object.fromEntries(

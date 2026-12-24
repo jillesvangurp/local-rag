@@ -105,7 +105,15 @@ export function resolver(areas: Area[]) {
   const followed = areas.map((a) => {
     const names = [a.name, ...a.aliases]
     const point = names.map((n) => locate(n)).find(Boolean)
-    if (point) for (const n of names) aliases.set(key(n), point)
+    if (point) {
+      aliases.set(key(a.name), point)
+      // A reader may group a surrounding region with a city in the same news
+      // section. Keep identifiable regions on the map at their own location.
+      for (const n of a.aliases) {
+        const place = locate(n, true)
+        aliases.set(key(n), place?.level === 'region' ? place : point)
+      }
+    }
     return { name: a.name, point }
   })
   const resolve = (name: string) => aliases.get(key(name)) ?? locate(name)

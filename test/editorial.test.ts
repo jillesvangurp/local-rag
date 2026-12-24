@@ -5,7 +5,8 @@ import { machineTags, topics, tagNames } from '../server/editorial.ts'
 process.env.READER_DB = ':memory:'
 process.env.DECISION_MODEL = 'local-test'
 const { db, run, ingest, story, day } = await import('../server/db.ts')
-const { classifyHeadlines, classificationCandidates } = await import('../server/decisions.ts')
+const { classifyHeadlines, classificationCandidates, materialize } =
+  await import('../server/decisions.ts')
 const { correct, explain } = await import('../server/learning.ts')
 const { browse, details } = await import('../server/rank.ts')
 const { edition } = await import('../server/desk.ts')
@@ -48,6 +49,20 @@ test('machine labels are bounded, deduplicated English subjects across languages
     ['artificial intelligence', 'economy', 'gossip'],
   )
   assert.deepEqual(machineTags(['Sport', 'voetbal', 'Fußball', 'Sports', 'Sporten']), ['sports'])
+})
+
+test('specialist categories and German security headlines refine the main subject', () => {
+  const tags = (title: string, sections: string) =>
+    JSON.parse(materialize({ title, sections, geography: 'null' }, { topic: 'technology' }).tags)
+  assert.deepEqual(tags('Storage costs fall', 'Solar Energy\nWind Energy'), [
+    'technology',
+    'clean power',
+  ])
+  assert.deepEqual(tags('Hydrogen fuel cells', 'Clean Transport\nTrains / Rail'), [
+    'technology',
+    'trains',
+  ])
+  assert.deepEqual(tags('Hackerangriff auf die Stadt', ''), ['technology', 'cybersecurity'])
 })
 
 test('the archive includes read, skipped and inactive stories, reuses identical evidence and preserves edits', async (t) => {

@@ -642,7 +642,7 @@ function App() {
                     className="location"
                     title={s.coverage.via === 'source' ? 'Based on linked publisher' : 'Based on story'}
                   >
-                    {s.coverage.areas.join(' · ')}
+                    {s.coverage.areas.join(' · ') || newsSections.local}
                   </span>
                 )}
                 {s.coverage && s.coverage.section !== 'local' && (

@@ -110,6 +110,73 @@ test('a source section routes old and new reporting ahead of geography without c
   assert.equal(details(1).coverage?.section, 'world')
   assert.equal(details(4).coverage?.section, 'local')
 })
+test('a Local pin keeps a batch of regional politics out of every world view', async () => {
+  const now = Date.now()
+  ingest(1, [
+    { ...entry('Bundesrat stimmt ab', now), url: 'https://news.example.org/politik/vote' },
+    entry('President visits', now),
+    entry('Election results', now),
+    entry('Opinion: local policy', now),
+  ])
+  run(
+    'update stories set geography=? where id=1',
+    JSON.stringify({ scope: 'world', places: ['France'] }),
+  )
+  assert.equal((await browse({ category: 'news', section: 'world' })).stories.length, 3)
+  await execute('edit_source', { id: 1, newsSection: 'local' })
+  assert.equal(details(1).coverage?.section, 'local')
+  assert.deepEqual(details(1).coverage?.areas, [])
+  await execute('area', { action: 'add', name: 'Berlin', sources: [1] })
+  ingest(1, [entry('Bundestag debates transport', now)])
+  for (const view of ['home', 'all'] as const) {
+    for (const latest of [true, false]) {
+      const page = await browse({ view, category: 'news', section: 'world', latest })
+      assert.equal(page.stories.length, 0)
+    }
+  }
+  assert.deepEqual(details(1).coverage, {
+    section: 'local',
+    areas: ['Berlin'],
+    places: ['France'],
+    via: 'source',
+  })
+  assert.equal(details(4).category, 'opinion')
+  assert.equal((await browse({ view: 'all', area: 'Berlin' })).stories.length, 4)
+  const paper = await newspaper()
+  assert.equal(paper.front.length + paper.world.length, 0)
+  assert.ok(paper.local[0].stories.length)
+  await execute('edit_source', { id: 1, newsSection: 'mixed' })
+  assert.equal(details(1).coverage?.section, 'world')
+})
+
+test('a linked Mixed politics feed can report on regional government', async () => {
+  const report = (title: string, id: number) => ({
+    ...entry(title),
+    url: 'https://news.example.org/politik/beitrag/' + id,
+  })
+  ingest(1, [
+    report('Der Park bleibt offen', 1),
+    { ...report('Brandenburg plant neue Bahnlinie', 2), sections: 'Politik' },
+    report('Bundesrat stimmt ab', 3),
+    { ...report('Talks resume', 4), sections: 'Ausland' },
+    report('Delegation visits Berlin', 5),
+  ])
+  run('update stories set geography=? where id=5', JSON.stringify({ scope: 'world', places: [] }))
+  await execute('edit_source', { id: 1, newsSection: 'mixed' })
+  assert.equal(details(1).coverage?.section, 'world')
+  await execute('area', { action: 'add', name: 'Berlin', aliases: ['Brandenburg'], sources: [1] })
+  assert.equal(details(1).coverage?.via, 'source')
+  assert.deepEqual(details(2).coverage?.areas, ['Berlin'])
+  assert.equal(details(2).coverage?.via, 'text')
+  for (const id of [3, 4, 5]) assert.equal(details(id).coverage?.section, 'world')
+  const { resolver } = await import('../server/locations.ts')
+  const map = resolver(info().areas)
+  assert.equal(map.fromTitle('Neue Bahnlinie in Brandenburg')?.name, 'Brandenburg, Germany')
+  assert.equal(map.followed[0].point?.name, 'Berlin, Germany')
+  await execute('edit_source', { id: 1, newsSection: 'auto' })
+  assert.equal(details(1).coverage?.section, 'world')
+})
+
 test('automatic sections distinguish specialist feeds, mixed publishers and explicit groups', async () => {
   run(
     "update sources set url='https://feeds.arstechnica.com/arstechnica/index',category='auto' where id=1",

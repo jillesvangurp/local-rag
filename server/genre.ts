@@ -61,7 +61,7 @@ export function storyType(s: Input & { publisher: Source; genre: string; size: n
 }
 
 export const newsSections = ['world', 'technology', 'local', 'other'] as const
-export const sourceSections = ['auto', 'mixed', 'technology', 'world', 'other'] as const
+export const sourceSections = ['auto', 'mixed', ...newsSections] as const
 export type SourceSection = (typeof sourceSections)[number]
 
 // Identify a dedicated feed once per subscription. A general publication can
@@ -70,6 +70,7 @@ const technologyPublisher =
   /(^|\.)(arstechnica\.com|theverge\.com|techcrunch\.com|engadget\.com|wired\.com|theregister\.com|zdnet\.com|heise\.de|golem\.de|tweakers\.net)$/i
 export const technologySection =
   /^(tech|technology|technologie|technik|techniek|tech news|technology news)$/i
+export const politicsSection = /^(politics|political|politik|politiek)$/i
 export function sourceSection(s: Pick<Source, 'name' | 'url' | 'news_section'>) {
   if (s.news_section !== 'auto') return s.news_section
   const { hostname, pathname } = new URL(s.url)

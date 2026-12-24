@@ -42,7 +42,7 @@ const category = z.enum(categories)
 const newsSection = z
   .enum(sourceSections)
   .describe(
-    'Route all reporting from this feed to technology, world or other. Use mixed for per-story classification, auto to detect the feed.',
+    'Route all reporting from this feed to local (and its linked areas), technology, world or other. Use mixed for per-story classification, auto to detect the feed.',
   )
 const scores = z.partialRecord(z.enum(fields), z.number().min(0).max(100))
 const days = id.max(365)

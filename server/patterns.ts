@@ -144,6 +144,23 @@ export function discover() {
     )
 }
 
+// A common "no" on a high-volume feed can easily fill the entire review.
+// Give each publisher a turn, starting with positive and categorical predictions.
+export function reviewOptions(candidates: Proposal[]) {
+  const rounds = new Map<number, number>()
+  return candidates
+    .map((rule) => ({ rule, negative: Number(rule.field.startsWith('tag:') && rule.value === 'no') }))
+    .sort((a, b) => a.negative - b.negative)
+    .map(({ rule, negative }) => {
+      const round = rounds.get(rule.source) ?? 0
+      rounds.set(rule.source, round + 1)
+      return { rule, negative, round }
+    })
+    .sort((a, b) => a.round - b.round || a.negative - b.negative)
+    .slice(0, 24)
+    .map(({ rule }) => rule)
+}
+
 export function propose(r: Pattern, origin: string) {
   return Number(
     run(

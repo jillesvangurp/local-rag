@@ -1,4 +1,5 @@
-import { canonical, topics } from './editorial.ts'
+import { canonical, headlineTags, topics } from './editorial.ts'
+import { politicsSection } from './genre.ts'
 import { all, run } from './db.ts'
 import { decisionModel } from './models.ts'
 import { version, type Example, type Observations, type StoredRule } from './rules.ts'
@@ -14,12 +15,13 @@ export type Decision = {
 const kindOf = (field: string) => field.split(':')[0]
 
 // These are weak signals. Explicit publisher labels are handled earlier.
-export function hints(s: Example, fields: string[]) {
+export function hints(s: Example, fields: string[], regional = false) {
   const votes: Record<string, Votes> = {}
   function vote(field: string, method: string, value: string) {
     if (fields.includes(field)) (votes[field] ??= {})[method] = value
   }
-  const section = s.sections.split('\n')[0].trim().toLowerCase()
+  const sections = s.sections.split('\n')
+  const section = sections[0].trim().toLowerCase()
   const path = new URL(s.url).pathname.toLowerCase().split('/').slice(1, -1)
   for (const [method, label] of [
     ['RSS', section],
@@ -27,7 +29,7 @@ export function hints(s: Example, fields: string[]) {
   ]) {
     const subject = canonical(label || '')
     if (subject && Object.hasOwn(topics, subject)) vote('topic', method, subject)
-    if (/^(world|ausland|buitenland|politics|politik|politiek)$/.test(label))
+    if (/^(world|ausland|buitenland)$/.test(label) || (!regional && politicsSection.test(label)))
       vote('scope', method, 'world')
     if (/^(analysis|analyse|interview|explainer|hintergrund|achtergrond)$/.test(label))
       vote('genre', method, 'background')
@@ -39,12 +41,20 @@ export function hints(s: Example, fields: string[]) {
     vote('genre', 'Headline', 'report')
   if (/\b(ceasefire|elections?|parliament|war|krieg|bundestag|oorlog|verkiezingen)\b/i.test(s.title))
     vote('scope', 'Headline', 'world')
-  for (const field of fields)
-    if (
-      field.startsWith('tag:') &&
-      (section === field.slice(4) || s.title.toLowerCase().includes(field.slice(4)))
-    )
-      vote(field, 'Topic text', 'yes')
+  // A feed-wide negative must still be checked when a headline uses an
+  // abbreviation (KI, AI) or a later RSS category names the tracked subject.
+  const labels = new Set(sections.map(canonical))
+  const headline = new Set<string>(headlineTags(s.title))
+  if (/\b(energie|electricity|strom|clean power|solar power|wind power|windenergie)\b/i.test(s.title))
+    headline.add('energy')
+  if (/\b(eu|europa|european|europese|europäische[nrs]?)\b/i.test(s.title)) headline.add('europe')
+  const words = ' ' + s.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') + ' '
+  for (const field of fields) {
+    if (!field.startsWith('tag:')) continue
+    const tag = field.slice(4)
+    if (labels.has(tag)) vote(field, 'RSS', 'yes')
+    if (headline.has(tag) || words.includes(' ' + tag + ' ')) vote(field, 'Topic text', 'yes')
+  }
   return votes
 }
 

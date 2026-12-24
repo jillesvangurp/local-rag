@@ -1,4 +1,11 @@
-import { geography, sourceSection, technologySection, type newsSections } from './genre.ts'
+import {
+  geography,
+  politicsSection,
+  sourceSection,
+  technologySection,
+  type newsSections,
+  type SourceSection,
+} from './genre.ts'
 import { z } from 'zod'
 import { ask } from './ai.ts'
 import { all, sources, type Story } from './db.ts'
@@ -48,18 +55,23 @@ const tokens = (s: string) =>
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim() +
   ' '
-const worldSection =
-  /^(world|international|politics|political|ausland|welt|politik|buitenland|politiek)$/i
+const worldSection = /^(world|international|ausland|welt|buitenland)$/i
 const worldHeadline =
-  /\b(international|politics|foreign policy|elections?|parliament|senate|congress|prime minister|president|diplomacy|summit|ceasefire|sanctions|war|außenpolitik|bundestag|bundeskanzler|wahlen|gipfel|krieg|waffenruhe|verkiezingen|kabinet|tweede kamer|oorlog|wapenstilstand)\b/i
+  /\b(international|politics|foreign policy|elections?|parliament|senate|congress|prime minister|president|diplomacy|summit|ceasefire|sanctions|war|außenpolitik|bundestag(?:s\p{L}+)?|bundeskanzler|bundesrat|bundesregierung|bundes\p{L}*minister(?:in)?s?|wahlen|gipfel|krieg|waffenruhe|verkiezingen|kabinet|tweede kamer|oorlog|wapenstilstand)\b/iu
 
-// Match against the current configuration at read time. A publisher's beat is a
-// fallback, never evidence that a reported event actually happened there.
+// A regional politics desk covers city and state government too. Only relax
+// the generic politics hint when the reader explicitly chose Mixed and linked an area.
+export function regionalDesk(list: Area[], source: number, assigned: SourceSection) {
+  return assigned === 'mixed' && list.some((a) => a.sources.includes(source))
+}
+
+// Routing to a linked area never changes the reported places on the map.
 export function newsClassifier(list: Area[]) {
   const patterns = list.map((a) => ({ ...a, terms: [a.name, ...a.aliases].map(tokens) }))
   return (
     s: Pick<Story, 'title' | 'url' | 'excerpt' | 'sections' | 'source' | 'geography'>,
     section: ReturnType<typeof sourceSection>,
+    assigned: SourceSection,
   ) => {
     const geo: z.infer<typeof geography> | null = JSON.parse(s.geography)
     const places = geo?.places || []
@@ -69,6 +81,8 @@ export function newsClassifier(list: Area[]) {
       places,
       via,
     })
+    const linkedAreas = () => list.filter((a) => a.sources.includes(s.source)).map((a) => a.name)
+    if (section === 'local') return result('local', linkedAreas(), 'source')
     if (section !== 'mixed') return result(section, [], 'source')
     // On a mixed feed prefer the publisher's article section to incidental tags.
     const path = new URL(s.url).pathname.split('/').slice(1, -1)
@@ -76,9 +90,11 @@ export function newsClassifier(list: Area[]) {
     if (path.some((v) => technologySection.test(v)) || technologySection.test(labels[0]))
       return result('technology', [], 'section')
     const sections = [...labels, ...path]
+    const regional = regionalDesk(list, s.source, assigned)
     const world = geo
       ? geo.scope === 'world'
-      : sections.some((v) => worldSection.test(v)) || worldHeadline.test(s.title)
+      : sections.some((v) => worldSection.test(v) || (!regional && politicsSection.test(v))) ||
+        worldHeadline.test(s.title)
     if (world) return result('world')
     const matches = (text: string) =>
       patterns
@@ -93,7 +109,7 @@ export function newsClassifier(list: Area[]) {
     const named = matches(tokens([s.title, ...sections, s.excerpt.slice(0, 240)].join(' ')))
     if (named.length) return result('local', named, 'text')
     if (!places.length && geo?.scope !== 'other') {
-      const linked = list.filter((a) => a.sources.includes(s.source)).map((a) => a.name)
+      const linked = linkedAreas()
       if (linked.length) return result('local', linked, 'source')
     }
     return result('other')
@@ -119,7 +135,9 @@ export async function suggestAreas() {
   }
   // Ask about one publisher per key. A model cannot invent source IDs or
   // accidentally associate a whole list of outlets with the same suggestion.
-  const news = sources().filter((s) => shelf(s) === 'News' && sourceSection(s) === 'mixed')
+  const news = sources().filter(
+    (s) => shelf(s) === 'News' && ['mixed', 'local'].includes(sourceSection(s)),
+  )
   const publisherNames = new Set(news.map((s) => key(s.name)))
   const beat = z.object({ country: z.string(), nativeCountryName: z.string(), region: z.string() })
   for (let i = 0; i < news.length; i += 24) {

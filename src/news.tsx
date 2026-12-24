@@ -15,7 +15,8 @@ export function Areas({ lib, changed }: { lib: Library; changed: (removed?: stri
   const [suggestions, suggest] = useState<Awaited<ReturnType<typeof suggestAreas>>>()
   const [editing, edit] = useState(false)
   const news = lib.sources.filter(
-    (s) => (s.shelf === 'News' && s.newsSection === 'mixed') || draft.sources.includes(s.id),
+    (s) =>
+      (s.shelf === 'News' && ['mixed', 'local'].includes(s.newsSection)) || draft.sources.includes(s.id),
   )
   function select(a: Area = { name: '', aliases: [], sources: [] }) {
     set(a)
@@ -117,7 +118,9 @@ export function Areas({ lib, changed }: { lib: Library; changed: (removed?: stri
         {!!news.length && (
           <details open={draft.sources.length > 0 || undefined}>
             <summary>Linked news sources ({draft.sources.length})</summary>
-            <p>Use these publishers as a local hint when the story’s location is unclear.</p>
+            <p>
+              Local feeds send all reporting here. Mixed feeds use the link when the location is unclear.
+            </p>
             {news.length > 8 && (
               <input
                 aria-label="Find news sources"
@@ -144,7 +147,9 @@ export function Areas({ lib, changed }: { lib: Library; changed: (removed?: stri
                       }
                     />
                     {s.name}
-                    {s.newsSection !== 'mixed' && ' · Section takes priority'}
+                    {s.newsSection === 'local'
+                      ? ' · Local'
+                      : s.newsSection !== 'mixed' && ' · Section takes priority'}
                   </label>
                 ))}
             </div>
