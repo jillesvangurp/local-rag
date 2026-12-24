@@ -182,6 +182,8 @@ Local Rag downloads from up to 24 different hostnames concurrently, with one req
 
 HTTP 429, HTTP 503 or an exhausted rate limit pauses queued checks for that host. Local Rag respects `Retry-After` and `X-RateLimit-Reset` and defaults to 15 minutes without a usable time. The pause applies to both manual and scheduled refreshes and is saved for active feeds across restarts. Deferred checks preserve the previous success time.
 
+For **Duitslandnieuws**, Local Rag tries the publisher’s RSS feed first. If it fails or returns unrelated content, the reader requests that public feed from Feedly over HTTPS. **Via Feedly cache** means the copy may lag behind the publisher. It can fill gaps without overwriting existing articles. Each check starts with the publisher again.
+
 ### Reading priority
 
 **Top picks** gives recent reporting the first slots in **For you** and **Never miss**. All, News and Social posts start with the last hour, then widen to three, six, twelve and 24 hours, two days, four days and older items. Opinion starts with six hours. Articles, videos and podcasts start with a day, then widen to three days, a week and a month. Quiet sections can still show older unread items. Choose **Newest first** for strict publication order.

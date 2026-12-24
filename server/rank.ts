@@ -434,6 +434,7 @@ export function info() {
         error: p.error,
         checked: p.checked,
         succeeded: p.succeeded,
+        via: p.via,
         due: p.due,
         intervalMinutes: p.interval_minutes,
         effectiveMinutes: checkInterval(p) / 60000,

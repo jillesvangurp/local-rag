@@ -261,6 +261,7 @@ export function feedSample(feed: Feed, unseenOnly = false) {
     })
   return {
     name: feed.name,
+    via: feed.via,
     url: feed.url,
     site: feed.site,
     kind: feed.kind,

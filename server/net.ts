@@ -37,6 +37,13 @@ export function cooldown(page: Pick<Page, 'status' | 'headers'>, now = Date.now(
 
 export const pool = new FeedPool()
 export class DeferredRequest extends Error {}
+export class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, host: string) {
+    super('HTTP ' + status + ' from ' + host)
+    this.status = status
+  }
+}
 export type RequestPolicy = {
   audio?: boolean
   mastodon?: boolean
@@ -73,7 +80,7 @@ export async function download(
   )
     return download(web(result.headers.location, url), {}, redirects - 1, policy)
   if (result.status === 304) return result
-  if (result.status !== 200) throw Error('HTTP ' + result.status + ' from ' + u.hostname)
+  if (result.status !== 200) throw new HttpError(result.status, u.hostname)
   return result
 }
 

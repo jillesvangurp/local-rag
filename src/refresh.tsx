@@ -95,6 +95,7 @@ export function SourceRefresh({
           <span className="error">Failed {stamp.format(source.checked)} · </span>
         ) : null}
         {last}
+        {source.via && ' via ' + source.via}
       </span>
       <button
         className="fetch-one"

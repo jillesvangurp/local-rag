@@ -5,7 +5,7 @@ import { sectionGenre } from './genre.ts'
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
 import { XMLParser } from 'fast-xml-parser'
-import { download, web, type RequestPolicy } from './net.ts'
+import { DeferredRequest, download, HttpError, web, type RequestPolicy } from './net.ts'
 
 export type Entry = {
   postLinks?: PostLink[]
@@ -25,7 +25,15 @@ export type Entry = {
   undated?: boolean
   media: string
 }
-export type Feed = { name: string; kind: string; url: string; site: string; entries: Entry[] }
+export type Feed = {
+  name: string
+  kind: string
+  url: string
+  site: string
+  entries: Entry[]
+  via?: string
+}
+type CheckedFeed = Feed & { etag: string; modified: string }
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim()
 const plain = (s: string) => clean(JSDOM.fragment(String(s || '')).textContent || '')
 const list = (v: any): any[] => (v == null ? [] : Array.isArray(v) ? v : [v])
@@ -233,14 +241,107 @@ export function sourceURL(input: string) {
   return url
 }
 
+const duitslandFeed = 'https://duitslandnieuws.nl/feed/'
+// Feedly indexes the current publication under its original HTTP identifier.
+// Both downloads use HTTPS. Never forward a subscriber's headers to the cache.
+const duitslandStream = 'feed/http://duitslandnieuws.nl/feed/'
+const duitslandPost = /^https:\/\/duitslandnieuws\.nl\/blog\/\d{4}\/\d{2}\/\d{2}\/[^/?#]+\/?$/
+
+async function cachedDuitslandnieuws(policy?: RequestPolicy): Promise<CheckedFeed> {
+  const url = new URL('https://cloud.feedly.com/v3/streams/contents')
+  url.searchParams.set('streamId', duitslandStream)
+  url.searchParams.set('count', '10')
+  const stream = JSON.parse((await download(url.href, {}, 5, policy)).data.toString())
+  if (stream.id !== duitslandStream || !Array.isArray(stream.items)) throw Error('Unexpected stream')
+  const entries: Entry[] = []
+  for (const item of stream.items.slice(0, 10)) {
+    const href = web(item?.alternate?.[0]?.href)
+    if (
+      !duitslandPost.test(href) ||
+      item.origin?.streamId !== duitslandStream ||
+      !Number.isSafeInteger(item.published) ||
+      item.published <= 0 ||
+      item.published > Date.now()
+    )
+      continue
+    const title = plain(item.title)
+    const summary = feedText(item.summary?.content || '')
+    const body = feedText(item.content?.content || '')
+    const excerpt = body.text || summary.text
+    if (!title || !excerpt) continue
+    entries.push({
+      title: title.slice(0, 400),
+      url: href,
+      published: item.published,
+      author: plain(item.author).slice(0, 150),
+      excerpt: excerpt.slice(0, 12000),
+      feedSummary: excerpt !== summary.text ? summary.text.slice(0, 1400) : '',
+      image: web(body.image || item.visual?.url || ''),
+      media: '',
+    })
+  }
+  if (!entries.length) throw Error('No cached Duitslandnieuws articles')
+  return {
+    kind: 'RSS',
+    name: 'Duitslandnieuws',
+    url: duitslandFeed,
+    site: 'https://duitslandnieuws.nl/',
+    entries,
+    via: 'Feedly cache',
+    etag: '',
+    modified: '',
+  }
+}
+
+async function duitslandnieuws(
+  headers: Record<string, string>,
+  policy?: RequestPolicy,
+): Promise<CheckedFeed | null> {
+  try {
+    const page = await download(duitslandFeed, headers, 5, policy)
+    if (page.status === 304) return null
+    const feed = parseFeed(page.data.toString(), duitslandFeed)
+    // The domain has also served unrelated product feeds and HTML error pages.
+    const entries = feed.entries.filter((e) => duitslandPost.test(e.url) && !e.undated)
+    if (!entries.length) throw Error('No dated Duitslandnieuws articles')
+    return {
+      ...feed,
+      entries,
+      etag: page.headers.etag || '',
+      modified: page.headers['last-modified'] || '',
+    }
+  } catch (error) {
+    if (
+      error instanceof DeferredRequest ||
+      (error instanceof HttpError && ![500, 502, 504].includes(error.status))
+    )
+      throw error
+    try {
+      return await cachedDuitslandnieuws(policy)
+    } catch (fallback) {
+      throw Error(
+        (error instanceof Error ? error.message : String(error)) + ' · Feedly cache unavailable',
+        { cause: fallback },
+      )
+    }
+  }
+}
+
 export async function fetchFeed(
   input: string,
   selector = '',
   headers: Record<string, string> = {},
   discover = true,
   policy?: RequestPolicy,
-): Promise<(Feed & { etag: string; modified: string }) | null> {
-  const page = await download(sourceURL(input), headers, 5, policy)
+): Promise<CheckedFeed | null> {
+  const address = sourceURL(input)
+  if (
+    !selector &&
+    (address === duitslandFeed ||
+      (discover && /^https?:\/\/(?:www\.)?duitslandnieuws\.nl\/(?:feed\/?)?$/.test(address)))
+  )
+    return duitslandnieuws(headers, policy)
+  const page = await download(address, headers, 5, policy)
   const { url, data } = page
   const meta = { etag: page.headers.etag || '', modified: page.headers['last-modified'] || '' }
   if (page.status === 304) return null

@@ -48,7 +48,8 @@ export function FeedPreview({ url, selector }: { url: string; selector: string }
         <Site url={value.site} />
       </div>
       <small>
-        {value.kind} ·{' '}
+        {value.kind}
+        {value.via && ' via ' + value.via} ·{' '}
         {value.count > value.articles.length ? `Showing ${value.articles.length} of ` : ''}
         {value.count} recent {value.count === 1 ? 'story' : 'stories'}
       </small>

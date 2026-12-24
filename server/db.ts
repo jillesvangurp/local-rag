@@ -45,6 +45,7 @@ INSERT INTO firefox(profile,updated,error) SELECT '',0,'' WHERE NOT EXISTS (SELE
 for (const [table, fields] of Object.entries({
   firefox: ['bookmark TEXT'],
   sources: [
+    "via TEXT NOT NULL DEFAULT ''",
     'shared_limit INTEGER DEFAULT -1',
     'newsroom TEXT',
     'newsroom_override TEXT',
@@ -102,6 +103,7 @@ export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
 export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
 export type Source = {
+  via: string
   newsroom: string | null
   newsroom_override: string | null
   shelf: string
@@ -175,8 +177,9 @@ export const sources = () =>
 export function eligibleEntry(e: Entry, now: number) {
   return e.published >= now - 90 * day && !isYouTubeShort(e.url, e.title, e.excerpt)
 }
-export function ingest(id: number, entries: Entry[]) {
-  const cutoff = source(id)?.cutoff || 0
+export function ingest(id: number, entries: Entry[], insertOnly = false) {
+  const publisher = source(id)
+  const cutoff = publisher?.cutoff || 0
   let added = 0
   const now = Date.now()
   for (const e of entries) {
@@ -190,6 +193,7 @@ export function ingest(id: number, entries: Entry[]) {
       e.url,
     )
     if (old) {
+      if (insertOnly) continue
       if (feedLinks !== null || old.fingerprint !== fingerprint)
         run(
           'update stories set feed_links=? where id=? and feed_links is not ?',
@@ -330,21 +334,24 @@ export function setIntervalMinutes(id: number, minutes: number) {
 }
 async function store(id: number, f: FeedResult) {
   const now = Date.now()
+  // A cached copy can add missing stories but must never replace publisher text or validators.
+  const previous = f.via ? source(id) : undefined
   const times = f.entries.map((e) => e.published)
   const sample = times.sort((a, b) => b - a).slice(0, 12)
   const span = sample.length ? (Math.max(...sample) - Math.min(...sample)) / day : 0
   const volume = sample.length / Math.max(1, span)
-  const added = ingest(id, f.entries)
+  const added = ingest(id, f.entries, !!f.via)
   if (f.kind === 'Bluesky') await loadPostAttachments(id, f.url, f.entries)
   run(
-    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=max(retry_after,?),failures=0,error=? where id=?',
+    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=max(retry_after,?),failures=0,error=?,via=? where id=?',
     volume,
-    f.etag,
-    f.modified,
+    previous?.etag ?? f.etag,
+    previous?.modified ?? f.modified,
     now,
     now,
     now + checkInterval({ ...source(id)!, volume }),
     '',
+    f.via || '',
     id,
   )
   return added
@@ -428,7 +435,7 @@ async function update(s: Source) {
     if (s.kind === 'Bluesky') await loadPostAttachments(s.id, s.url, [])
     const now = Date.now()
     run(
-      "update sources set checked=?,succeeded=?,due=max(retry_after,?),failures=0,error='' where id=?",
+      "update sources set checked=?,succeeded=?,due=max(retry_after,?),failures=0,error='',via='' where id=?",
       now,
       now,
       now + checkInterval(source(s.id)!),
@@ -469,14 +476,13 @@ export async function refresh(
           key,
           update(s)
             .then((count) => {
+              const latest = source(key)
               const outcome =
                 count === null
                   ? 'deferred'
-                  : source(key)?.error
+                  : latest?.error
                     ? 'failed'
-                    : count
-                      ? 'added'
-                      : 'unchanged'
+                    : latest?.via || (count ? 'added' : 'unchanged')
               run(
                 'insert into sync_log values(?,?,?,?,?)',
                 key,
