@@ -2,7 +2,7 @@ import { Learning } from './learning.tsx'
 import { FeedPreview } from './discover.tsx'
 import { RichText, groups } from './controls.tsx'
 import { SourceRefresh } from './refresh.tsx'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   ArrowUpRight,
@@ -672,6 +672,7 @@ type Message = {
   used?: string[]
 }
 export function Chat({
+  visible,
   model,
   initial,
   item,
@@ -679,6 +680,7 @@ export function Chat({
   open,
   reload,
 }: {
+  visible: boolean
   model?: string
   initial: string
   item?: Card
@@ -687,12 +689,16 @@ export function Chat({
   reload: () => void
 }) {
   const [messages, set] = useState<Message[]>([])
-  const [text, input] = useState(initial)
+  const [text, input] = useState('')
   const [busy, wait] = useState(false)
+  const composer = useRef<HTMLInputElement>(null)
   const bottom = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (visible && initial) input(initial)
+  }, [visible, initial])
   useEffect(() => {
     bottom.current?.scrollIntoView()
-  }, [messages, busy])
+  }, [visible, messages, busy])
   async function send(content: string) {
     if (!content.trim() || busy) return
     const next: Message[] = [...messages, { role: 'user', content }]
@@ -734,6 +740,8 @@ export function Chat({
     }
     set(messages.map((x) => (m === x ? { role: 'assistant', content: result } : x)))
   }
+  // Keep the thread, draft and pending requests alive while the drawer is closed.
+  if (!visible) return null
   return (
     <div className="shade" onClick={close}>
       <aside className="chat" onClick={(e) => e.stopPropagation()}>
@@ -741,6 +749,17 @@ export function Chat({
           <h2>
             <Sparkles /> Ask AI
           </h2>
+          <button
+            className="clear"
+            disabled={busy || (!messages.length && !text)}
+            onClick={() => {
+              set([])
+              input('')
+              composer.current?.focus()
+            }}
+          >
+            <Plus /> New chat
+          </button>
           <button className="icon" aria-label="Close chat" onClick={close}>
             <X />
           </button>
@@ -808,6 +827,7 @@ export function Chat({
           }}
         >
           <input
+            ref={composer}
             placeholder="Ask about your reading…"
             aria-label="Message"
             autoFocus

@@ -1491,16 +1491,15 @@ function App() {
           {content()}
         </div>
       </main>
-      {chat && (
-        <Chat
-          model={lib?.ai.chatModel}
-          initial={question}
-          item={current}
-          close={() => talk(false)}
-          open={open}
-          reload={update}
-        />
-      )}
+      <Chat
+        visible={chat}
+        model={lib?.ai.chatModel}
+        initial={question}
+        item={current}
+        close={() => talk(false)}
+        open={open}
+        reload={update}
+      />
       {dialog && (
         <Dialog
           title={

@@ -181,6 +181,55 @@ test('place searches use fresh dated results, validate citations and honor expli
   assert.equal(((await execute('browse', { area: 'Cuba' })) as { stories: unknown[] }).stories.length, 0)
 })
 
+test('Ask can recommend publications outside the library without inventing links or following them', async (t) => {
+  const replies: object[] = []
+  const prompts: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.ok(url.endsWith('/api/chat'))
+    const { messages } = JSON.parse(String(init.body))
+    prompts.push(messages[0].content)
+    return Response.json({ message: { content: JSON.stringify(replies.shift()) } })
+  })
+  const messages = [{ role: 'user', content: 'what other sources would you suggest for berlin news' }]
+  const pick = { name: 'Local Journal', domain: 'guessed.example', reason: 'District politics.' }
+  replies.push({ tool: 'discover_sources' }, { query: 'Berlin' }, { recommendations: [pick] })
+  const answer = await chat({ messages })
+  assert.deepEqual(answer.used, ['discover_sources'])
+  assert.match(prompts[2], /general knowledge/)
+  assert.doesNotMatch(prompts[2], /only library evidence/)
+  assert.match(answer.text, /Local Journal.*District politics/)
+  assert.match(answer.text, /general knowledge/)
+  assert.doesNotMatch(answer.text, /guessed|https?:|\[\d+\]/)
+
+  run('update stories set links=\'["https://city.example/news"]\' where id=1')
+  const city = { name: 'City Gazette', domain: 'city.example', reason: 'Transport reporting.' }
+  replies.push(
+    { tool: 'discover_sources' },
+    { query: 'Cuba' },
+    {
+      recommendations: [city, city, { ...pick, name: 'News' }, { ...pick, domain: 'news.org' }],
+    },
+  )
+  const next = await chat({ messages: [{ role: 'user', content: 'Suggest sources covering Cuba' }] })
+  assert.match(next.text, /\[City Gazette\]\(https:\/\/city.example\)/)
+  assert.equal(next.text.match(/Transport reporting/g)?.length, 1)
+  assert.doesNotMatch(next.text, /District politics/)
+  assert.equal(one<{ n: number }>('select count(*) n from sources')!.n, 1)
+})
+
+test('Ask can explain background without attaching story citations or searching the library', async (t) => {
+  const replies = [
+    { tool: 'general' },
+    { markdown: 'A wire service supplies reporting to other outlets. [1]' },
+  ]
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ message: { content: JSON.stringify(replies.shift()) } }),
+  )
+  const answer = await chat({ messages: [{ role: 'user', content: 'What is a wire service?' }] })
+  assert.equal(answer.text, 'A wire service supplies reporting to other outlets.')
+  assert.deepEqual(answer.used, [])
+})
+
 test('Ask renders a cited lead and separate briefing points, or just a direct answer', async (t) => {
   const replies = [
     { tool: 'browse' },

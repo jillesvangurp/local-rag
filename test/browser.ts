@@ -89,11 +89,14 @@ try {
       return route.fulfill({ json })
     })
     let chatStory: number | undefined
+    const firstReply = Promise.withResolvers<void>()
     await page.route('**/api/chat', (route) => {
       chatStory = route.request().postDataJSON().id
-      return route.fulfill({
-        json: { text: '### Books\n**Novel** [2]\n\n![pixel](https://example.org/pixel)' },
-      })
+      return firstReply.promise.then(() =>
+        route.fulfill({
+          json: { text: '### Books\n**Novel** [2]\n\n![pixel](https://example.org/pixel)' },
+        }),
+      )
     })
     let started = 0,
       finished = false
@@ -603,13 +606,43 @@ try {
     await page.getByRole('button', { name: 'Remove tag book' }).click()
     await page.getByRole('button', { name: 'Remove tag book' }).waitFor({ state: 'hidden' })
     await page.getByText('What was the context?').click()
-    assert.equal(await page.getByLabel('Message').inputValue(), 'What was the context?')
-    await page.getByLabel('Message').press('Enter')
+    const message = page.getByLabel('Message', { exact: true })
+    const askAI = page.locator('.top').getByRole('button', { name: 'Ask AI' })
+    assert.equal(await message.inputValue(), 'What was the context?')
+    await message.press('Enter')
+    await page.getByText('Working locally…').waitFor()
+    await page.getByLabel('Close chat').click()
+    await message.waitFor({ state: 'hidden' })
+    const reply = page.waitForResponse('**/api/chat')
+    firstReply.resolve()
+    await reply
+    await askAI.click()
     await page.locator('.markdown .cite').waitFor()
     assert.equal('Dispatch ' + chatStory, await page.locator('.reader h1').innerText())
     assert.equal(await page.locator('.markdown img').count(), 0)
+    await message.fill('What happened next?')
+    await page.keyboard.press('Escape')
+    await askAI.click()
+    assert.equal(await message.inputValue(), 'What happened next?')
+    const followup = page.waitForRequest('**/api/chat')
+    await message.press('Enter')
+    const payload = (await followup).postDataJSON()
+    assert.equal(payload.id, chatStory)
+    assert.deepEqual(
+      payload.messages.map((m: { role: string }) => m.role),
+      ['user', 'assistant', 'user'],
+    )
+    await page.locator('.chat .msg.assistant').nth(1).waitFor()
     await page.keyboard.press('Escape')
     await page.getByText('Back to Reading queue').click()
+    await askAI.click()
+    await page.locator('.chat .msg.assistant').nth(1).waitFor()
+    assert.equal(await page.locator('.chat .context').count(), 0)
+    await message.fill('A new draft')
+    await page.getByRole('button', { name: 'New chat' }).click()
+    assert.equal(await message.inputValue(), '')
+    assert.equal(await page.locator('.chat .msg').count(), 0)
+    await page.keyboard.press('Escape')
     await page.locator('nav>button').filter({ hasText: 'Saved' }).click()
     await rows.first().waitFor()
     assert.equal(await rows.count(), 1)

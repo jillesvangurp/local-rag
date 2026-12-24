@@ -158,6 +158,10 @@ Querylight counts all matching stories across pages, including individual social
 
 Switch between list, compact and grid views without changing your filters. Collapse **Explore** to keep reading with the same selection. **Reset all** clears the filters and restores newest first.
 
+**Ask AI** keeps one conversation in memory in the current tab. Close the panel to read a story and reopen it to continue. Drafts and replies in progress stay available. **New chat** clears the conversation and draft, as does reloading the page.
+
+Ask for background or advice, such as “What other sources would you suggest for Berlin news?” The local model can recommend publications from general knowledge even in an empty library. It checks suggestions against your subscriptions and can link to sites found in the reader. It has no live web search and doesn’t verify feed availability. News briefings and searches still use library reports.
+
 With an article open, **Ask AI** waits for the reader to finish loading it. It uses the article as context for follow-up questions and searches for other coverage. When extraction fails, the model gets the available feed text. Long articles use the beginning and end within the model’s context budget.
 
 ### Refresh sources
