@@ -1,5 +1,5 @@
 async function checkHistory() {
-  if (location.href !== 'http://127.0.0.1:5317/' || !document.querySelector('meta[name=daybook]')) return
+  if (location.href !== 'http://127.0.0.1:6078/' || !document.querySelector('meta[name=daybook]')) return
   const items = await (await window.fetch(location.origin + '/api/candidates')).json()
   let count = 0
   while (items.length) {

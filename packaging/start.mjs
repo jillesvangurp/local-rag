@@ -42,7 +42,7 @@ if (command === 'import') {
   if (result.error) console.error('This optional setup command requires Bash.')
   process.exitCode = result.status ?? 1
 } else if ((!command || command === '--no-open') && !args.length) {
-  const port = process.env.PORT || '5317'
+  const { readerPort: port } = await import('./server/port.ts')
   if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) {
     console.error('Choose a PORT between 1 and 65535.')
     process.exit(1)

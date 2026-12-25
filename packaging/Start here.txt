@@ -9,7 +9,7 @@ Windows   Double-click Local Rag.cmd.
 Linux     In the extracted folder run  sh "./Local Rag.command"
 
 The reader opens in your browser. Keep the terminal open. Press Ctrl+C
-to stop it. If the browser stays closed, visit http://127.0.0.1:5317/
+to stop it. If the browser stays closed, visit http://127.0.0.1:6078/
 or the address printed in the terminal. If the port is busy, stop the
 other copy first.
 

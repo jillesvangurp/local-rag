@@ -36,7 +36,7 @@ Extract the entire ZIP into a new folder. Platform builds include Node.js. The s
 | Windows | Double-click `Local Rag.cmd` |
 | Linux | Run `sh "./Local Rag.command"` in the extracted folder |
 
-The launcher opens [Local Rag](http://127.0.0.1:5317/) in your browser. Leave the terminal open while you read. Press Ctrl+C to stop the server. Click **Add source**, paste a site or feed URL, then **Preview** and **Follow source**.
+The launcher opens [Local Rag](http://127.0.0.1:6078/) in your browser. Leave the terminal open while you read. Press Ctrl+C to stop the server. Click **Add source**, paste a site or feed URL, then **Preview** and **Follow source**.
 
 The ZIP keeps your library in `.local-rag` in your home folder. To update, stop the reader and extract the next ZIP into a fresh folder. You can delete the old app folder once the new copy works. Both use the same library. The builds are unsigned, so your operating system may ask you to verify the download.
 
@@ -53,9 +53,9 @@ npm ci
 npm start
 ```
 
-The first start builds the UI. Open [Local Rag](http://127.0.0.1:5317/). Run `npm run build` again after frontend changes. A checkout uses its own `data/` folder. To share an existing library, stop the running copy and set `READER_DATA_DIR` to the absolute path of that folder before launching the other copy.
+The first start builds the UI. Open [Local Rag](http://127.0.0.1:6078/). Run `npm run build` again after frontend changes. A checkout uses its own `data/` folder. To share an existing library, stop the running copy and set `READER_DATA_DIR` to the absolute path of that folder before launching the other copy.
 
-For either installation, set `PORT` to use a different port. Use the same value when generating the MCP configuration. The optional Firefox add-on only connects to the default address.
+The default port is `6078` (BLOG on an upside-down calculator). For either installation, set `PORT` to use a different port. Use the same value when generating the MCP configuration. The optional Firefox add-on only connects to the default address.
 
 ### Local models
 
@@ -139,7 +139,7 @@ Local Rag keeps the existing database filename, Firefox helper path and MCP clie
 
 ### Shared links
 
-Open [Shared links](http://127.0.0.1:5317/#shared) under **Explore** or search for `#shared` to see what the Mastodon and Bluesky accounts you follow have linked to. The newest shares come first. Choose the last 24 hours, 7 days or 30 days. Open the headline to visit the destination or a name to read the original post. **Multiple accounts** shows only links shared by at least two accounts.
+Open [Shared links](http://127.0.0.1:6078/#shared) under **Explore** or search for `#shared` to see what the Mastodon and Bluesky accounts you follow have linked to. The newest shares come first. Choose the last 24 hours, 7 days or 30 days. Open the headline to visit the destination or a name to read the original post. **Multiple accounts** shows only links shared by at least two accounts.
 
 **Manage accounts** lists the busiest accounts first. Select a name to filter the list. Each account starts with **All links**. You can limit it to its newest 1, 3, 5 or 10 distinct links per local day or mute it. A limited account still gets credit when someone else shares the same link. A muted account stays hidden. These choices leave subscriptions and post priorities alone.
 
@@ -147,7 +147,7 @@ The reader groups URLs locally, ignoring common tracking parameters, fragments, 
 
 ### News Map
 
-Open [News Map](http://127.0.0.1:5317/#news-map) to explore the last seven days of reporting. Jump to a followed area, pan to update the headline list or select a cluster to see its stories. Search by headline, publisher, tag or place. Use the timeline to move a 24-hour window through the week or play it in six-hour steps. Times refer to publication.
+Open [News Map](http://127.0.0.1:6078/#news-map) to explore the last seven days of reporting. Jump to a followed area, pan to update the headline list or select a cluster to see its stories. Search by headline, publisher, tag or place. Use the timeline to move a 24-hour window through the week or play it in six-hour steps. Times refer to publication.
 
 - **Events** uses feed coordinates, previously cached location estimates and place names in datelines or headline phrases.
 - **Affected places** shows where the model estimates people are directly affected. A report can appear in several places and counts once within a cluster.
@@ -188,7 +188,7 @@ The reader keeps two weeks of editions.
 
 ### Rag Reader
 
-Open [Rag Reader](http://127.0.0.1:5317/#reader) in the sidebar for a compact list. **All items** shows every retained story from active subscriptions, newest publication first. It includes read items, older stories, shared links and individual social posts. Your usual filters and priority settings stay in place for the other views.
+Open [Rag Reader](http://127.0.0.1:6078/#reader) in the sidebar for a compact list. **All items** shows every retained story from active subscriptions, newest publication first. It includes read items, older stories, shared links and individual social posts. Your usual filters and priority settings stay in place for the other views.
 
 Click a folder name to read its combined feed, or expand the arrow and pick a subscription. **Explore** filters the list and the subscription tree by publication date, story priority, tags and read status. Counts show matching unread items. Sources with unread items appear in bold. **Reset all** clears the filters and brings back empty subscriptions.
 
@@ -305,11 +305,11 @@ The server checks on startup and every 15 minutes while running. **Check now** r
 
 A visit can be a quick look. It does not prove a video was watched or an article finished. Mark a story unread to exempt it from future checks. **Turn off** forgets the folder permission and preserves existing matches. **Turn off & clear matches** also removes the Firefox flags.
 
-For a one-off check without profile access, open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:5317/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs on page load. While a profile is selected the server sends it no candidates. Remove the add-on or restart Firefox to stop it.
+For a one-off check without profile access, open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select [firefox/manifest.json](firefox/manifest.json). Reload [the reader](http://127.0.0.1:6078/). The add-on asks Firefox for visits to pending URLs and sends matching story IDs on page load. While a profile is selected the server sends it no candidates. Remove the add-on or restart Firefox to stop it.
 
 ## Connect an assistant
 
-The browser, built-in chat and MCP clients share one local SQLite library. Keep Local Rag running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:5317/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
+The browser, built-in chat and MCP clients share one local SQLite library. Keep Local Rag running. The Streamable HTTP MCP endpoint is `http://127.0.0.1:6078/mcp`. For clients that use stdio, including Claude Desktop, generate a configuration with absolute paths and merge the `daybook` entry into the client's MCP configuration.
 
 ```sh
 npm run --silent mcp:config
@@ -362,7 +362,7 @@ The browser uses `POST /api/tool/<name>` with the same JSON arguments. For examp
 ```sh
 curl -sS -H 'Content-Type: application/json' \
   -d '{"view":"all","unread":true,"category":"video","limit":5}' \
-  http://127.0.0.1:5317/api/tool/browse
+  http://127.0.0.1:6078/api/tool/browse
 ```
 
 A search without matches returns `{"stories":[],"more":false}`.

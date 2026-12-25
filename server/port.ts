@@ -1,1 +1,1 @@
-export const readerPort = process.env.PORT || '5317'
+export const readerPort = process.env.PORT || '6078'
