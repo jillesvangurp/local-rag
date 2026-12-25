@@ -64,6 +64,7 @@ export function distinctArticles<T extends Story>(
       aliases.set(row.id, lead.id)
       lead.seen = Math.max(lead.seen, row.seen)
       lead.visited ||= row.visited
+      lead.ignore_visit ||= row.ignore_visit
       lead.skipped = Math.max(lead.skipped, row.skipped)
     }
   }

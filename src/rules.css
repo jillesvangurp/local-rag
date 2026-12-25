@@ -1,0 +1,168 @@
+.rule-list > button,
+.rule-head,
+.rule-review,
+.rule-line,
+.rule-footer [role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rule-list > button {
+  width: 100%;
+  text-align: left;
+  padding: 13px 6px;
+  border-top: 1px solid var(--rule);
+}
+.rule-list > button:hover {
+  background: var(--hover);
+}
+.rule-list > button > span:not(.monogram),
+.rule-head button:first-of-type,
+.rule-head button span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-weight: 550;
+}
+.rule-list span small,
+.rule-head span small,
+.rule-impact small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.rule-list span small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rule-back,
+.rule-advice button {
+  color: var(--green);
+  font-size: 13px;
+  margin: 6px 0;
+}
+.rule-editor {
+  overflow-wrap: anywhere;
+}
+.rule-editor h3 {
+  font-size: 20px;
+  margin: 14px 0;
+}
+.rule-editor fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.rule-editor p {
+  font-size: 13px;
+  margin: 9px 0 16px;
+}
+.rule-review {
+  margin-bottom: 18px;
+}
+dialog .rule-review input:not([type='checkbox']) {
+  margin: 0;
+  min-width: 0;
+}
+.rule-advice,
+.rule-impact {
+  padding: 14px;
+  background: var(--tint);
+  border-radius: 10px;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+.rule-row {
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  margin: 10px 0;
+}
+.rule-head {
+  padding: 10px;
+  gap: 4px;
+}
+.rule-head button {
+  padding: 6px;
+  color: var(--quiet);
+}
+.rule-head button:hover {
+  color: var(--green);
+}
+.rule-head button:first-of-type {
+  color: var(--ink);
+}
+.rule-head input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.rule-head input:not(:checked) + button {
+  opacity: 0.65;
+}
+.rule-form {
+  padding: 4px 18px 16px;
+  display: grid;
+  gap: 12px;
+}
+.rule-line {
+  flex-wrap: wrap;
+}
+.rule-line label {
+  min-width: 112px;
+}
+.rule-line .rule-pattern {
+  flex: 2;
+  min-width: min(100%, 190px);
+}
+.rule-pattern input {
+  font-family: var(--mono);
+}
+.rule-impact > div {
+  border-top: 1px solid var(--rule);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.rule-footer {
+  position: sticky;
+  background: var(--paper);
+  bottom: 0;
+  padding: 12px 0;
+  margin: 12px 0 -12px;
+  border-top: 1px solid var(--rule);
+}
+.rule-footer small {
+  margin-right: auto;
+}
+.rule-footer [role='status'] {
+  color: var(--green);
+  margin: 5px 0;
+}
+.rule-footer [role='alert'] {
+  color: var(--negative);
+  margin-bottom: 10px;
+}
+.rule-footer [role='alert'] button {
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .rule-review {
+    flex-wrap: wrap;
+  }
+  .rule-head button:first-of-type {
+    flex-wrap: wrap;
+  }
+  .rule-head button:first-of-type span,
+  .rule-footer small {
+    flex-basis: 100%;
+  }
+  .rule-head button {
+    padding: 4px;
+  }
+  .rule-line label {
+    min-width: min(100%, 130px);
+  }
+}

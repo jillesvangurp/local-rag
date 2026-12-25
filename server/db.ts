@@ -54,6 +54,7 @@ for (const [table, fields] of Object.entries({
     'newsroom_override TEXT',
     "shelf TEXT DEFAULT ''",
     "news_section TEXT NOT NULL DEFAULT 'auto'",
+    "source_rules TEXT NOT NULL DEFAULT '[]'",
     "labels TEXT DEFAULT '[]'",
     'succeeded INTEGER DEFAULT 0',
     'interval_minutes INTEGER NOT NULL DEFAULT 0',
@@ -112,6 +113,7 @@ export type Source = {
   newsroom_override: string | null
   shelf: string
   news_section: SourceSection
+  source_rules: string
   labels: string
   manual_priority: number | null
   hint: number | null

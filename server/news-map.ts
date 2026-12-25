@@ -1,5 +1,5 @@
 import { day, run, source } from './db.ts'
-import { current } from './rank.ts'
+import { current, isRead } from './rank.ts'
 import { isShared } from './tags.ts'
 import { locate, resolver, type Location } from './locations.ts'
 
@@ -71,7 +71,7 @@ export function newsMap(minPriority = 1) {
         name: s.publisher.name,
         published: s.published,
         publication: s.publication,
-        read: !!(s.seen || s.visited),
+        read: isRead(s),
         tags: JSON.parse(s.tags) as string[],
         event: event ? [event] : [],
         affected: [...affected.values()],

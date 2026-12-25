@@ -15,7 +15,8 @@ import {
 } from './editor.ts'
 import { areas, newsClassifier } from './areas.ts'
 import { sourceSection, storyType, type newsSections } from './genre.ts'
-import { shelf, tagsOf, normalize, sharedTag, isShared } from './tags.ts'
+import { compileRules, storedConfig } from './source-rules.ts'
+import { shelf, normalize, sharedTag, isShared } from './tags.ts'
 import {
   Analyzer,
   DateFieldIndex,
@@ -44,6 +45,8 @@ type Item = Story & {
   grades: Grades
   assessment: Assessment
   assessed: boolean
+  rawTags: string
+  ruleRead: boolean
   readPriority: Bucket
   signal: string
   duration: number
@@ -98,7 +101,7 @@ function library() {
   const stored = all<
     Story & { size: number }
   >(`select id,source,url,title,substr(excerpt,1,700) excerpt,feed_summary,published,publication,arrived,image,gallery,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,genre_detail,read_priority,read_confidence,summary,tags,overrides,entities,quality,
- vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
+ vector,encoder,ignore_visit,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
   const sources = all<Source>('select * from sources')
   const notes = new Map(
     all<{ story: number; note: string }>('select story,note from annotations').map((n) => [
@@ -123,17 +126,20 @@ function library() {
   const localAreas = areas()
   const coverage = newsClassifier(localAreas)
   const countsBySource = new Map<number, Map<string, number>>()
+  const rules = new Map(sources.map((p) => [p.id, compileRules(storedConfig(p))]))
   const base = rows.map((s) => {
     const publisher = publishers.get(s.source)!
     const type = s.audio ? 'podcast' : storyType({ ...s, publisher })
-    // Count each article once per tag, before inherited source labels are applied.
-    const own = tagsOf(s.tags, '[]', s.overrides)
+    // Count article tags and rule edits once, excluding inherited defaults.
+    const { own, tags, priority, ruleRead } = rules.get(s.source)!.apply(s, s.tags)
     const counts = countsBySource.get(s.source) ?? new Map<string, number>()
     for (const tag of own) counts.set(tag, (counts.get(tag) || 0) + 1)
     countsBySource.set(s.source, counts)
-    const tags = publisher.labels === '[]' ? own : tagsOf(s.tags, publisher.labels, s.overrides)
     return {
       ...s,
+      rawTags: s.tags,
+      ruleRead,
+      rulePriority: priority,
       tags: JSON.stringify(tags),
       v: vec(s),
       publisher,
@@ -269,7 +275,8 @@ function library() {
       assessed: grades.has(s.id),
       grades: { ...values, novelty: Math.max(0, Math.round(novelty * 100)) },
       signal: labels.get(s.id) || '',
-      readPriority: readPriority(s, s.publisher.priority, assessment, labels.get(s.id) || ''),
+      readPriority:
+        s.rulePriority ?? readPriority(s, s.publisher.priority, assessment, labels.get(s.id) || ''),
       duration: m?.duration || 0,
       position: m?.position || 0,
       note: notes.get(s.id) || '',
@@ -308,8 +315,8 @@ function match(s: Item, t: { name: string; v: number[] }) {
   )
 }
 export const categories = ['auto', 'news', 'opinion', 'social', 'article', 'video', 'podcast'] as const
-function isRead(s: Item) {
-  return !!(s.seen || s.visited)
+export function isRead(s: Item) {
+  return !!(s.seen || s.visited || s.ruleRead)
 }
 export function done(s: Item) {
   return isRead(s) || s.skipped
@@ -420,6 +427,7 @@ export function info() {
           ]),
         ],
         articleTags: articleTags.get(p.id) ?? [],
+        ruleCount: JSON.parse(p.source_rules).length as number,
         manualTags: JSON.parse(p.labels) as string[],
         category: p.category,
         priority: p.priority,

@@ -343,7 +343,7 @@ export async function edition(minutes = 15, rebuild = false, writeBrief = false)
   const previous: Edition | undefined = cached && JSON.parse(cached.data)
   const avoided = new Set(
     current()
-      .items.filter((s) => s.readPriority === 'avoid' || isShared(s))
+      .items.filter((s) => s.ruleRead || s.readPriority === 'avoid' || isShared(s))
       .map((s) => s.id),
   )
   if (previous?.prioritized && !rebuild && !previous.stories.some((r) => avoided.has(r.id))) {

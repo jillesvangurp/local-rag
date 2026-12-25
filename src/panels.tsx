@@ -328,6 +328,7 @@ export function Priority({
   )
 }
 export function Sources({
+  rules,
   lib,
   reload,
   refreshing,
@@ -337,6 +338,7 @@ export function Sources({
 }: {
   lib: Library
   model?: string
+  rules: (id: number) => void
   initial: string
   reload: () => void
   refreshing: boolean
@@ -417,6 +419,9 @@ export function Sources({
                   </small>
                 )}
                 <SourceGroup source={s} change={change} />
+                <button className="rule-back" onClick={() => rules(s.id)}>
+                  Rules{s.ruleCount ? ' (' + s.ruleCount + ')' : ''}
+                </button>
               </span>
             </div>
             <Priority key={s.id} source={s} change={change} />

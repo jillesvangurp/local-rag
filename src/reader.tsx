@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Keyboard,
   List,
+  ListFilter,
   LoaderCircle,
   Mail,
   Plus,
@@ -26,6 +27,7 @@ import './reader.css'
 
 export type ReaderPage = ReturnType<typeof readerStream>
 type StreamProps = {
+  rules: (source?: number, review?: boolean) => void
   scope: ReaderScope
   sources: Publisher[]
   counts: ReaderPage['counts']
@@ -60,6 +62,7 @@ function unreadCount(scope: ReaderScope, sources: Publisher[], counts: ReaderPag
   )
 }
 export function ReaderTree({
+  rules,
   sources,
   scope,
   counts,
@@ -142,6 +145,10 @@ export function ReaderTree({
       </button>
       {link('all', <List />)}
       {link('starred', <Star className="gr-gold" />)}
+      <button className="gr-exit" onClick={() => rules()}>
+        <ListFilter />
+        Rules
+      </button>
       <div className="gr-heading">
         Subscriptions
         <button title="Add subscription" onClick={add}>
@@ -257,6 +264,7 @@ function InlineArticle({
 }
 
 export function ReaderList({
+  rules,
   sources,
   scope,
   counts,
@@ -499,6 +507,11 @@ export function ReaderList({
             >
               {marking ? 'Marking…' : 'Mark all as read'}
             </button>
+            {typeof scope === 'number' && (
+              <button title="Rules" onClick={() => rules(scope)}>
+                <ListFilter />
+              </button>
+            )}
             <span>Newest first</span>
             <button title="Keyboard shortcuts (?)" onClick={help}>
               <Keyboard />

@@ -1,0 +1,222 @@
+import { beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { getRules } from '../server/rule-tools.ts'
+
+process.env.READER_DB = ':memory:'
+process.env.DECISION_MODEL = ''
+const { db, run, ingest, story } = await import('../server/db.ts')
+const { execute, tools } = await import('../server/tools.ts')
+const { info, details, browse } = await import('../server/rank.ts')
+const { editTag } = await import('../server/tags.ts')
+
+const entry = (title: string, n: number) => ({
+  title,
+  url: 'https://example.org/stories/' + n,
+  author: 'Müller',
+  sections: 'Local\nVerkehr',
+  excerpt: 'Train report',
+  image: '',
+  media: '',
+  published: Date.now() - n * 1000,
+})
+const config = {
+  defaultTags: ['#Region', 'region'],
+  rules: [
+    {
+      name: 'Default',
+      field: 'tag',
+      regex: true,
+      pattern: '^REGION$',
+      addTags: ['city'],
+      priority: 'skim',
+    },
+    {
+      name: 'Rail',
+      field: 'title',
+      regex: true,
+      pattern: '^(Tram|Zug)\\b',
+      addTags: ['Trains'],
+      removeTags: ['region', 'sports'],
+      priority: 'lead',
+    },
+    { name: 'Regulars', field: 'tag', pattern: 'trains', markRead: true },
+    { name: 'Off', field: 'all', enabled: false, priority: 'avoid' },
+  ],
+}
+const get = () => execute('get_source_rules', { source: 1 }) as Promise<ReturnType<typeof getRules>>
+const save = async (value: unknown) =>
+  execute('set_source_rules', { source: 1, config: value, revision: (await get()).revision })
+beforeEach(() => {
+  db.exec(`delete from stories; delete from sources; delete from sqlite_sequence;
+    insert into sources(id,name,url,site,kind,category) values
+    (1,'Daily','https://example.org/feed','https://example.org','RSS','news'),
+    (2,'Blog','https://other.org/feed','https://other.org','RSS','article')`)
+  ingest(1, [entry('TRAM extension', 1), entry('Trampoline repairs', 2)])
+  ingest(2, [entry('Tram delays', 3)])
+  run(`update stories set tags='["sports"]' where id=1`)
+})
+
+test('ordered source rules work without a classifier, with reversible reads and priority in all views', async () => {
+  const preview = (await execute('preview_source_rules', { source: 1, config })) as Awaited<
+    ReturnType<typeof get>
+  >
+  assert.deepEqual(preview.counts, [2, 1, 1, 0])
+  assert.equal(preview.newlyRead, 1)
+  assert.equal(preview.changed, 2)
+  assert.equal(details(1).read, false)
+  assert.deepEqual(details(1).tags, ['sports'])
+  await save(config)
+  assert.deepEqual((await get()).config.defaultTags, ['region'])
+  assert.deepEqual(details(1).tags, ['city', 'trains'])
+  assert.equal(details(1).readPriority, 'lead')
+  assert.equal(details(1).read, true)
+  assert.equal(details(1).unread, false)
+  assert.equal(story(1)!.seen, 0)
+  assert.deepEqual(details(2).tags, ['region', 'city'])
+  assert.equal(details(2).readPriority, 'skim')
+  assert.deepEqual(details(3).tags, [])
+  assert.equal(details(3).read, false)
+  assert.equal(info().sources.find((s) => s.id === 1)?.unread, 1)
+  assert.deepEqual((await browse({ view: 'history' })).stories, [])
+  assert.deepEqual(
+    (await browse({ view: 'all', tags: ['trains'], readPriority: 'lead' })).stories.map((s) => s.id),
+    [1],
+  )
+  const stream = (await execute('reader_stream', { scope: 1, filter: { hideRead: true } })) as {
+    stories: { id: number }[]
+  }
+  assert.deepEqual(
+    stream.stories.map((s) => s.id),
+    [2],
+  )
+  ingest(1, [entry('Zug kommt', 4)])
+  assert.equal(details(4).read, true)
+  run(
+    `update stories set tags='["sports","climate"]',read_priority='avoid',read_confidence=1 where id=1`,
+  )
+  assert.deepEqual(details(1).tags, ['climate', 'city', 'trains'])
+  assert.equal(details(1).readPriority, 'lead')
+  assert.deepEqual(editTag('story', 1, 'trains', 'remove').tags, ['climate', 'city'])
+  await execute('feedback', { id: 1, action: 'unread' })
+  assert.equal(details(1).unread, true)
+  await execute('feedback', { id: 2, action: 'read' })
+  await save({ defaultTags: [], rules: [] })
+  assert.equal(details(4).unread, true)
+  assert.equal(details(2).read, true)
+  assert.deepEqual(details(1).tags, ['sports', 'climate'])
+  assert.equal(details(1).readPriority, 'avoid')
+})
+
+test('a default tag change does not crowd rare matches out of the preview', async () => {
+  ingest(
+    1,
+    Array.from({ length: 40 }, (_, i) => entry('Other report ' + i, i + 10)),
+  )
+  ingest(1, [entry('Zug kommt', 100)])
+  const result = (await execute('preview_source_rules', {
+    source: 1,
+    config: { ...config, rules: [config.rules[0], { ...config.rules[1], pattern: '^Zug' }] },
+  })) as Awaited<ReturnType<typeof get>>
+  assert.equal(result.changed, 43)
+  assert.equal(result.examples.length, 20)
+  assert.ok(result.examples.some((s) => s.title === 'Zug kommt' && s.matches.includes(2)))
+})
+
+test('source labels and concurrent edits use the same revision, invalid changes cannot replace working rules', async () => {
+  const old = await get()
+  editTag('source', 1, 'region', 'add')
+  await assert.rejects(
+    execute('set_source_rules', { source: 1, config, revision: old.revision }),
+    /changed/,
+  )
+  await save(config)
+  const saved = await get()
+  for (const patch of [
+    { pattern: '(' },
+    { pattern: '(?=no)' },
+    { pattern: '' },
+    { addTags: ['City'], removeTags: ['city'] },
+    { addTags: [], priority: null },
+  ]) {
+    const rules = [{ ...config.rules[0], ...patch }]
+    await assert.rejects(save({ defaultTags: [], rules }), /Rule 1/)
+  }
+  assert.deepEqual(await get(), saved)
+  await assert.rejects(execute('get_source_rules', { source: 300 }), /Unknown source/)
+  await save({
+    defaultTags: [],
+    rules: [
+      { name: 'Writer', field: 'author', pattern: 'müller', addTags: ['author'] },
+      { name: 'Section', field: 'section', pattern: '^verkehr$', regex: true, addTags: ['section'] },
+      { name: 'URL', field: 'url', pattern: '/stories/', addTags: ['url'] },
+      { name: 'Text', field: 'excerpt', pattern: 'train', addTags: ['text'] },
+    ],
+  })
+  assert.deepEqual(details(2).tags, ['author', 'section', 'url', 'text'])
+})
+
+test('local review receives scoped evidence and returns validated edits without writing', async (t) => {
+  await save(config)
+  const baseline = await get()
+  assert.equal(tools.review_source_rules.write, false)
+  assert.equal(tools.set_source_rules.write, true)
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.match(url, /127.0.0.1:11434\/api\/chat$/)
+    const { messages } = JSON.parse(String(options.body))
+    assert.match(messages[0].content, /Improve Tram coverage/)
+    const sample = JSON.parse(messages[1].content)
+    assert.equal(sample.rules[1].matches, 1)
+    assert.equal(sample.stories.length, 2)
+    assert.ok(!messages[1].content.includes('Tram delays'))
+    const content = JSON.stringify({
+      reason: 'The transport section matches both stories.',
+      addDefaultTags: ['Local'],
+      removeDefaultTags: [],
+      edits: [
+        { target: 'replace 2', rule: { ...config.rules[1], pattern: 'Tram' } },
+        {
+          target: 'append',
+          rule: { name: 'Transit', field: 'section', pattern: 'Verkehr', addTags: ['transport'] },
+        },
+      ],
+    })
+    return Response.json({ message: { content } })
+  })
+  const review = (await execute('review_source_rules', {
+    source: 1,
+    guidance: 'Improve Tram coverage',
+  })) as typeof baseline
+  assert.deepEqual(review.counts, [2, 2, 2, 0, 2])
+  assert.deepEqual(review.config.defaultTags, ['region', 'local'])
+  assert.deepEqual(await get(), baseline)
+  await save(review.config)
+  assert.ok(details(2).tags.includes('transport'))
+})
+
+test('AI gets one correction for invalid regexes and cannot save its own proposal', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    calls++
+    const { messages } = JSON.parse(String(options.body))
+    if (calls % 2 === 0) assert.match(messages.at(-1).content, /Validation error.*Rule 1/)
+    const pattern = calls === 2 ? 'Tram' : '(?!Football)Tram'
+    const content = JSON.stringify({
+      reason: 'Tram news.',
+      addDefaultTags: [],
+      removeDefaultTags: [],
+      edits: [
+        {
+          target: 'append',
+          rule: { name: 'Transit', field: 'title', pattern, regex: true, priority: 'lead' },
+        },
+      ],
+    })
+    return Response.json({ message: { content } })
+  })
+  const review = (await execute('review_source_rules', { source: 1 })) as Awaited<ReturnType<typeof get>>
+  assert.equal(review.config.rules[0].pattern, 'Tram')
+  assert.equal(calls, 2)
+  await assert.rejects(execute('review_source_rules', { source: 1 }), /Rule 1/)
+  assert.equal(calls, 4)
+  assert.equal((await get()).config.rules.length, 0)
+})

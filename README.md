@@ -78,6 +78,16 @@ Open **Settings → Local models** to choose installed Ollama models. Install an
 
 **Save models** applies to new requests and persists in the library. On a fresh library the reading model defaults to `qwen3:4b`, chat uses the reading model and embeddings use `qwen3-embedding:0.6b`. Set `READER_MODEL` (or the older `QWEN_MODEL`), `CHAT_MODEL`, `DECISION_MODEL` and `EMBED_MODEL` to override those defaults. Saved choices take precedence, including when you restart with `npm run local`.
 
+### Source rules
+
+Open **Rules** in the sidebar and choose a subscription, or use **Rules** on a source page. **Default tags** are the same tags you can add directly on the source. They apply to every story before the first rule runs.
+
+- Match a title, URL, author, section, tag, or the first 700 characters of the feed summary or excerpt. Use **All stories** for a source-wide action. **Contains** checks a literal substring. **Regex** uses case-insensitive RE2 syntax without surrounding slashes. For example, `^(Sport|Fußball)$` matches either section exactly. Each tag and section is tested separately.
+- Rules run from top to bottom. They can add or remove tags, mark matches read and set a story’s reading priority to **Lead**, **Read**, **Skim** or **Avoid**. **Read** is a priority. Use **Mark as read** to take an item out of Unread. The source’s 1–5 rating stays the same.
+- Each rule sees the default and automatic tags plus earlier rule changes. The last matching priority wins. Manual story tags and explicit read or unread choices take precedence. Disabling or deleting a rule reverses its effects. Automatic reads do not count as visits or teach the reader that you liked a story.
+- Use **Preview** to check counts and expand the results for examples. **Save rules** applies changes to retained and future stories. These rules work with classification turned off.
+- **Review rules with AI** asks the local **Summaries and analysis** model to examine this source’s rules, match counts and sample stories. You can give it a goal such as “Mark football results read and give tram closures lead priority.” Review the proposed edits and their effects, adjust them or undo them. Only **Save rules** changes the subscription.
+
 ### Learning from classifications
 
 Open **Settings → Learning** and click **Review now** to try one pass. Enable **Review automatically when idle** for ongoing reviews. New installations start with automatic review off. The reviewer uses the local **Summaries and analysis** model. Choosing **Off** for classification stops learning and learned predictions.
@@ -310,9 +320,29 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 | `source_health`, `annotate`, `preview_feed` | Audit sources, add personal notes and preview feeds by URL with optional `selector` and `unseenOnly`. |
 | `library`, `browse` | List sources and topics, filter by class, reading state, `shelf`, `tags` or `excludeTags`, and search. Use offset and limit to page. |
 | `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for AI research. |
+| `get_source_rules`, `preview_source_rules`, `review_source_rules`, `set_source_rules` | Inspect, test, improve and replace one subscription’s ordered rules and default tags. |
 | `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add` or `remove`. |
 | `article`, `summarize`, `discover_sources` | Read text and related stories, select excerpts, and suggest publications. |
 | `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. Set `intervalMinutes` on `edit_source` to 5–43200 or 0 for automatic scheduling. Set `newsSection` on `follow` or `edit_source` to `auto`, `mixed`, `local`, `technology`, `world` or `other`. |
+
+To edit rules through MCP, use `library` to find the source ID, `ruleCount` and `manualTags`. Call `get_source_rules` with `{"source":42}` to read the complete `config` and its `revision`. Edit that config or ask `review_source_rules` for a proposal with optional `guidance`. Both review and preview leave the saved rules alone.
+
+For example, pass this to `preview_source_rules` to see which stories would change.
+
+```json
+{
+  "source": 42,
+  "config": {
+    "defaultTags": ["berlin"],
+    "rules": [
+      {"name": "Transit", "field": "title", "regex": true, "pattern": "Tram|S-Bahn", "addTags": ["transport"], "priority": "lead"},
+      {"name": "Match results", "field": "section", "pattern": "Fußball", "removeTags": ["berlin"], "addTags": ["sports"], "markRead": true, "priority": "avoid"}
+    ]
+  }
+}
+```
+
+To apply the change, send `source`, the complete `config` and the original `revision` to `set_source_rules`. Reorder the array to change precedence, set `enabled` to `false` to pause a rule, or omit it to delete it. If another editor changed the rules or source tags, fetch the new revision and reconcile the edits.
 
 The browser uses `POST /api/tool/<name>` with the same JSON arguments. For example, with the server running, this returns up to five unread videos in publication order.
 

@@ -1,4 +1,5 @@
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
+import { Rules, type OpenRules } from './rules.tsx'
 import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
 import { DiscoverSources } from './discover.tsx'
@@ -16,6 +17,7 @@ import { ArticleExtras, Player, clock } from './article.tsx'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ListFilter,
   MapPin,
   Link2,
   Map as MapIcon,
@@ -212,6 +214,11 @@ function App() {
   const [question, prefill] = useState('')
   const [chat, talk] = useState(false)
   const [dialog, modal] = useState('')
+  const [ruleTarget, targetRules] = useState<{ source?: number; review: boolean }>({ review: false })
+  const openRules: OpenRules = (source, review = false) => {
+    targetRules({ source, review })
+    popup('rules')
+  }
   const [url, setUrl] = useState('')
   const [expanded, expand] = useState<string[]>([])
   const [sourceQuery, findSource] = useState('')
@@ -777,6 +784,10 @@ function App() {
           >
             <Activity /> Sync dashboard
           </button>
+          <button onClick={() => openRules()}>
+            <ListFilter />
+            Rules
+          </button>
           <div className="section">
             Local news
             <button title="Manage areas" onClick={manageAreas}>
@@ -929,6 +940,7 @@ function App() {
               if (entry.readerDepth && entry.readerDepth < history.length) history.go(-entry.readerDepth)
               else navigate({ filter })
             }}
+            rules={openRules}
             manage={() => popup('sources')}
             add={() => popup('follow')}
           />
@@ -1210,6 +1222,14 @@ function App() {
               All posts
             </button>
             <button onClick={() => popup('sources', selected.name)}>Manage</button>
+            <button onClick={() => openRules(selected.id)}>
+              <ListFilter />
+              Rules{selected.ruleCount ? ' (' + selected.ruleCount + ')' : ''}
+            </button>
+            <button onClick={() => openRules(selected.id, true)}>
+              <Sparkles />
+              Review rules with AI
+            </button>
             <SourceGroup source={selected} change={change} />
             <Priority source={selected} key={selected.id} change={change} />
           </div>
@@ -1563,6 +1583,7 @@ function App() {
                 select={selectStream}
                 change={updateCard}
                 refreshCharts={({ counts, facets }) => show((p) => ({ ...p, counts, facets }))}
+                rules={openRules}
                 markAll={markAll}
                 marking={marking}
                 warn={warn}
@@ -1590,6 +1611,7 @@ function App() {
               {
                 keys: 'Keyboard shortcuts',
                 follow: 'Add source',
+                rules: 'Rules',
                 sources: 'Manage sources',
                 settings: 'Settings',
                 topic: 'Track a topic',
@@ -1598,7 +1620,7 @@ function App() {
             )[dialog]
           }
           close={() => popup('')}
-          wide={dialog === 'sources'}
+          wide={dialog === 'sources' || dialog === 'rules'}
         >
           {dialog === 'keys' && (
             <div className="desk">
@@ -1622,8 +1644,21 @@ function App() {
             </div>
           )}
           {dialog === 'follow' && <Follow submit={change} url={url} />}
+          {dialog === 'rules' && lib && (
+            <Rules
+              sources={lib.sources}
+              initial={ruleTarget.source}
+              review={ruleTarget.review}
+              saved={() => {
+                update()
+                refreshViews((n) => n + 1)
+                if (paper) issue.reload()
+              }}
+            />
+          )}
           {dialog === 'sources' && lib && (
             <Sources
+              rules={openRules}
               lib={lib}
               refreshing={refreshing}
               reload={update}

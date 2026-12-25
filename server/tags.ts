@@ -1,23 +1,12 @@
-import { machineTags } from './editorial.ts'
+import { compileRules, normalize, storedConfig } from './source-rules.ts'
 import { correctVote } from './votes.ts'
 import { source, story, one, run } from './db.ts'
+export { normalize }
 export const sharedTag = 'shared'
 export function isShared(item: { tags: string }) {
   return JSON.parse(item.tags).includes(sharedTag)
 }
 export { shelf, shelves } from './genre.ts'
-export const normalize = (s: string) =>
-  s.trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ').toLowerCase()
-export function tagsOf(tags: string, labels: string, overrides: string) {
-  const values = new Set<string>(
-    [...JSON.parse(labels), ...machineTags(JSON.parse(tags))].map(normalize).filter(Boolean),
-  )
-  for (const [key, allowed] of Object.entries(JSON.parse(overrides))) {
-    if (allowed) values.add(key)
-    else values.delete(key)
-  }
-  return [...values]
-}
 export function editTag(target: 'story' | 'source', id: number, name: string, action: 'add' | 'remove') {
   const tag = normalize(name)
   if (!tag) throw Error('Enter a tag')
@@ -41,5 +30,7 @@ export function editTag(target: 'story' | 'source', id: number, name: string, ac
     row.genre_version,
   )
   if (log?.id) correctVote(log.id, 'tag:' + tag, action === 'add' ? 'yes' : 'no')
-  return { tags: tagsOf(row.tags, source(row.source)!.labels, edits) }
+  const publisher = source(row.source)!
+  const { apply } = compileRules(storedConfig(publisher))
+  return { tags: apply({ ...row, overrides: edits }, row.tags).tags }
 }
