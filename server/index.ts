@@ -1,5 +1,6 @@
 import { gallery } from './bluesky.ts'
-import { activity, opml, maintain } from './library.ts'
+import { activity, maintain } from './library.ts'
+import { opml, parseOpml, importOpml } from './opml.ts'
 import { prepareMorning } from './desk.ts'
 import { nextVideo, audioFile } from './media.ts'
 import express from 'express'
@@ -46,6 +47,28 @@ app.use((req, res, next) => {
     return
   }
   next()
+})
+// A few hundred subscriptions with rules can exceed the normal JSON limit.
+app.post('/api/import.opml', express.json({ limit: '16mb' }), async (req, res) => {
+  const { input, preview, extended, fresh } = z
+    .object({
+      input: z
+        .string()
+        .min(1)
+        .max(8 * 1024 * 1024),
+      preview: z.boolean().default(false),
+      extended: z.boolean().default(false),
+      fresh: z.boolean().default(false),
+    })
+    .parse(req.body)
+  if (preview) {
+    const { feeds, hasSettings, errors, duplicates } = parseOpml(input)
+    res.json({ count: feeds.length, hasSettings, invalid: errors.length, duplicates })
+    return
+  }
+  const result = await importOpml(input, { extended, fresh })
+  res.json(result)
+  if (result.imported && !process.env.READER_NO_WORKERS) void work()
 })
 app.use(express.json({ limit: '192kb' }))
 app.post('/mcp', async (req, res) => {
@@ -156,9 +179,14 @@ app.post('/api/visited', (req, res) => {
     run('update stories set visited=1 where id=? and seen=0 and skipped=0 and ignore_visit=0', id)
   res.json({ ok: true })
 })
-app.get('/api/export.opml', (_, res) =>
-  res.attachment('local-rag.opml').type('application/xml').send(opml()),
-)
+app.get('/api/export.opml', (req, res) => {
+  const extended = req.query.settings === '1'
+  res
+    .set('Cache-Control', 'no-store')
+    .attachment(extended ? 'local-rag-settings.opml' : 'local-rag.opml')
+    .type('application/xml')
+    .send(opml(extended))
+})
 app.post('/api/activity', (req, res) => {
   const a = z
     .object({ id: z.number().int().positive(), seconds: z.number().int().min(1).max(60) })

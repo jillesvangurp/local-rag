@@ -108,6 +108,7 @@ export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
 export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
 export type Source = {
+  shared_limit: number
   via: string
   newsroom: string | null
   newsroom_override: string | null
@@ -390,15 +391,24 @@ export async function follow(
   category = 'auto',
   fresh = false,
   newsSection?: SourceSection,
+  importing?: { shelf: string; site: string },
 ) {
   const f = await fetchFeed(input, selector)
   if (!f) throw Error('No feed returned')
-  const site = web(input) || f.url
+  // A redirect or discovered feed can resolve to an existing subscription.
+  if (importing) {
+    const existing = one<{ id: number; name: string }>(
+      'select id,name from sources where active=1 and url=?',
+      f.url,
+    )
+    if (existing) return { ...existing, added: 0, skipped: true }
+  }
+  const site = importing?.site || web(input) || f.url
   const id = one<{ id: number }>(
     `insert into sources(name,url,site,kind,selector,mode) values(?,?,?,?,?,?)
  on conflict(url) do update set active=1, mode=excluded.mode, selector=excluded.selector,
  name=case when ?='' then sources.name else excluded.name end returning id`,
-    (name || f.name).slice(0, 90),
+    (name || f.name).slice(0, importing ? 100 : 90),
     f.url,
     site,
     f.kind,
@@ -413,6 +423,7 @@ export async function follow(
     newsSection ?? null,
     id,
   )
+  if (importing?.shelf) run('update sources set shelf=? where id=?', importing.shelf, id)
   const added = await store(id, f)
   if (fresh) catchUp(id)
   return { id, name: source(id)!.name, added }

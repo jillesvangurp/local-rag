@@ -9,11 +9,12 @@ import {
   LoaderCircle,
   Sparkles,
 } from 'lucide-react'
-import { type Card, type Library, type Filter, tool, age, storyAge } from './client.ts'
+import { type Card, type Library, type Filter, request, tool, age, storyAge } from './client.ts'
 import { SocialProfiles } from './profiles.tsx'
 import { RichText } from './controls.tsx'
 import type { ReaderScope, ReaderFilter } from '../server/reader.ts'
 import type * as Desk from '../server/desk.ts'
+import type { importOpml } from '../server/opml.ts'
 import type { healthReport, previewFeed } from '../server/library.ts'
 import type { outlinks, investigate } from '../server/discover.ts'
 import type { Grades } from '../server/editor.ts'
@@ -686,7 +687,7 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
 }
 function Report({ nav }: { nav: Nav }) {
   const [days, range] = useState(90)
-  const { value, status } = useLoad<ReturnType<typeof healthReport>>('source_health', { days })
+  const { value, status, reload } = useLoad<ReturnType<typeof healthReport>>('source_health', { days })
   const [issue, filter] = useState('attention')
   const [candidate, found] = useState<Awaited<ReturnType<typeof previewFeed>>>()
   const [url, input] = useState('')
@@ -705,10 +706,13 @@ function Report({ nav }: { nav: Nav }) {
     .sort((a, b) => b.seconds - a.seconds || b.opened - a.opened || b.total - a.total)
   return (
     <>
+      <Subscriptions
+        changed={() => {
+          reload()
+          nav.update()
+        }}
+      />
       <div className="desk-controls">
-        <a className="outline" href="/api/export.opml">
-          Export OPML
-        </a>
         <input
           type="url"
           aria-label="Article or site URL"
@@ -937,5 +941,157 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
         estimates.
       </p>
     </details>
+  )
+}
+
+function Subscriptions({ changed }: { changed: () => void }) {
+  type Preview = { count: number; invalid: number; duplicates: number; hasSettings: boolean }
+  const [file, setFile] = useState<{ input: string; preview: Preview }>()
+  const [extended, include] = useState(false)
+  const [fresh, setFresh] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [error, warn] = useState('')
+  const [result, done] = useState<Awaited<ReturnType<typeof importOpml>>>()
+  const [open, show] = useState(false)
+  async function select(file?: File) {
+    setFile(undefined)
+    done(undefined)
+    include(false)
+    warn('')
+    if (!file) return
+    setBusy('Reading OPML…')
+    try {
+      if (file.size > 8 * 1024 * 1024) throw Error('Choose an OPML file up to 8 MB.')
+      const input = await file.text()
+      const preview = await request<Preview>('import.opml', { input, preview: true })
+      setFile({ input, preview })
+    } catch (e) {
+      warn((e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  async function submit() {
+    if (!file) return
+    setBusy('Importing subscriptions… Large lists can take several minutes.')
+    warn('')
+    try {
+      const result = await request<Awaited<ReturnType<typeof importOpml>>>('import.opml', {
+        input: file.input,
+        extended,
+        fresh,
+      })
+      done(result)
+      setFile(undefined)
+      show(false)
+      changed()
+    } catch (e) {
+      warn((e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <>
+      <div className="desk-controls">
+        <button
+          className="outline"
+          aria-expanded={open}
+          disabled={!!busy}
+          onClick={() => {
+            show(!open)
+            done(undefined)
+            setFile(undefined)
+            warn('')
+          }}
+        >
+          Import OPML
+        </button>
+        <a className="outline" href="/api/export.opml">
+          Export OPML
+        </a>
+        <a className="outline" href="/api/export.opml?settings=1">
+          Export with rules &amp; settings
+        </a>
+      </div>
+      <p className="note">
+        The extended OPML includes source rules, tags, priorities, quality filters, interests and local
+        areas. Keep it private.
+      </p>
+      {open && (
+        <div className="briefing">
+          <input
+            type="file"
+            aria-label="OPML file"
+            accept=".opml,.xml,text/xml,application/xml,text/x-opml"
+            disabled={!!busy}
+            onChange={(e) => void select(e.target.files?.[0])}
+          />
+          {file && (
+            <>
+              <p>
+                {file.preview.count} unique feeds · {file.preview.duplicates} duplicates ·{' '}
+                {file.preview.invalid} invalid URLs. Existing subscriptions stay unchanged.
+              </p>
+              <div className="desk-controls">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={fresh}
+                    disabled={!!busy}
+                    onChange={(e) => setFresh(e.target.checked)}
+                  />
+                  Start with future posts only
+                </label>
+                {file.preview.hasSettings && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={extended}
+                      disabled={!!busy}
+                      onChange={(e) => include(e.target.checked)}
+                    />
+                    Import Local Rag rules &amp; settings
+                  </label>
+                )}
+              </div>
+              {extended && (
+                <p className="note">
+                  Only use settings from a trusted file. Rules can mark stories read. Existing
+                  preferences take precedence.
+                </p>
+              )}
+              <button
+                className="primary"
+                disabled={!!busy || (!file.preview.count && !extended)}
+                onClick={submit}
+              >
+                Import subscriptions
+              </button>
+            </>
+          )}
+          {busy && <p role="status">{busy}</p>}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+      {result && (
+        <div role="status">
+          Imported {result.imported} · Skipped {result.skipped} · Errors {result.errors.length}
+          {result.queued > 0 && <p>{result.queued} sources will fetch stories on the next sync.</p>}
+          {!!result.errors.length && (
+            <details>
+              <summary>Import details</summary>
+              {result.errors.map((error, i) => (
+                <p key={i}>{error}</p>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+    </>
   )
 }

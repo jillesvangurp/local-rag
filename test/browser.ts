@@ -1159,6 +1159,40 @@ try {
     await page.getByTitle('Menu', { exact: true }).click()
     await page.getByText('Exit Reader').click()
     await page.getByRole('heading', { name: 'All stories', exact: true }).waitFor()
+    await page.getByTitle('Menu', { exact: true }).click()
+    await page.locator('nav button').filter({ hasText: 'Library report' }).first().click()
+    const download = page.waitForEvent('download')
+    await page.getByRole('link', { name: 'Export with rules & settings' }).click()
+    const exported = await download
+    assert.equal(exported.suggestedFilename(), 'local-rag-settings.opml')
+    const xml = (await (await exported.createReadStream()).toArray()).join('')
+    assert.match(xml, /lr:settings=/)
+    await page.getByRole('button', { name: 'Import OPML' }).click()
+    await page.getByLabel('OPML file').setInputFiles({
+      name: 'subscriptions.opml',
+      mimeType: 'application/xml',
+      buffer: Buffer.from(
+        xml
+          .replaceAll('example.org', 'import.example.org')
+          .replace('text="Sample"', 'text="Imported source"'),
+      ),
+    })
+    const includeSettings = page.getByLabel('Import Local Rag rules & settings')
+    await includeSettings.waitFor()
+    assert.equal(await includeSettings.isChecked(), false)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await includeSettings.check()
+    const importResponse = page.waitForResponse('**/api/import.opml')
+    await page.getByRole('button', { name: 'Import subscriptions' }).click()
+    assert.deepEqual(await (await importResponse).json(), {
+      imported: 1,
+      skipped: 2,
+      queued: 1,
+      errors: [],
+    })
+    await page.getByText(/Imported 1 · Skipped 2 · Errors 0/).waitFor()
+    const afterImport = await page.request.get('http://127.0.0.1:' + PORT + '/api/export.opml')
+    assert.match(await afterImport.text(), /https:\/\/import.example.org\/rss/)
     assert.deepEqual(errors, [])
     console.log('Desktop and mobile reader checks passed')
   } finally {

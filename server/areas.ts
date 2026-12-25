@@ -13,7 +13,7 @@ import { preference, setPref } from './editor.ts'
 import { shelf } from './tags.ts'
 
 const label = z.string().trim().min(1).max(100)
-const areaSchema = z.object({
+export const areaSchema = z.object({
   name: label,
   aliases: z.array(label).max(20),
   sources: z.array(z.number().int().positive()),
@@ -24,6 +24,9 @@ export const areaEdit = areaSchema.partial({ aliases: true, sources: true }).ext
   action: z.enum(['add', 'edit', 'remove']),
 })
 const key = (s: string) => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
+export function hasArea(name: string) {
+  return areas().some((a) => key(a.name) === key(name))
+}
 export function editArea(input: z.infer<typeof areaEdit>) {
   const list = areas()
   const existing = list.find((a) => key(a.name) === key(input.name))

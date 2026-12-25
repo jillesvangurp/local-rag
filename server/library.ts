@@ -1,34 +1,11 @@
 import { readdir, unlink, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { audioDir } from './paths.ts'
-import { story, run, one, all, day, sources, eligibleEntry } from './db.ts'
+import { story, run, one, all, day, eligibleEntry } from './db.ts'
 import { current, details, done } from './rank.ts'
 import { fetchFeed, type Feed } from './feeds.ts'
-import { shelf } from './tags.ts'
+export { opml } from './opml.ts'
 
-export function opml() {
-  const xml = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const feeds = sources().filter((p) => p.kind !== 'Clip')
-  return (
-    '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0"><head><title>Local Rag</title></head><body>\n' +
-    feeds
-      .map(
-        (p) =>
-          '<outline type="rss" text="' +
-          xml(p.name) +
-          '" xmlUrl="' +
-          xml(p.url) +
-          '" htmlUrl="' +
-          xml(p.site) +
-          '" category="' +
-          shelf(p) +
-          '"/>',
-      )
-      .join('\n') +
-    '\n</body></opml>'
-  )
-}
 export async function maintain() {
   for (const name of await readdir(audioDir).catch(() => [])) {
     if (!/^[a-f0-9]{64}$/.test(name)) continue

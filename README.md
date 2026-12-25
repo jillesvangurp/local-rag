@@ -180,7 +180,7 @@ Podcast RSS enclosures play through the local server. **Transcribe locally** dow
 
 Run `npm run retag` to update the archive with the selected local decision model. The command processes all readable items missing the current classifier version, including older stories and those you’ve read. It reuses identical headlines and previews, keeps saved summaries and reading history, and leaves previously excluded YouTube Shorts alone. Rerun after interruption to resume. Normal refresh only looks at recent unread items.
 
-**Library report** shows failures, overlapping feeds, changes in engagement and estimated reading time by source. Time counts while a story is visible. The 7, 30 and 90 day views use retained items, so a new installation has limited history. Export subscriptions as OPML or paste a URL into **Find feed** to check for a subscription.
+**Library report** shows failures, overlapping feeds, changes in engagement and estimated reading time by source. Time counts while a story is visible. The 7, 30 and 90 day views use retained items, so a new installation has limited history. Import or export [OPML subscriptions](#bulk-import) here, or paste a URL into **Find feed** to check for a subscription.
 
 Use **Add a note** in a story to write a personal note. In **All stories**, select **With notes** to find annotated articles. The reader keeps the article while the note is attached.
 
@@ -275,8 +275,21 @@ To assign a source group via MCP, use `edit_source` with `{"id":42,"shelf":"Blog
 
 ### Bulk import
 
+Open **Library report → Import OPML** and choose an OPML or XML file (up to 8 MB). Check the feed count before importing. Duplicate URLs and existing subscriptions are skipped. Select **Start with future posts only** to keep older items out of the unread list.
+
+**Export OPML** downloads active subscriptions with names, feed URLs, site URLs and groups. Local Rag reads nested outlines and recognizes its own group names in categories or folders. Other readers may skip website subscriptions that use a custom link selector.
+
+**Export with rules & settings** adds a versioned Local Rag extension (`urn:local-rag:opml:1`) to the same OPML file. Keep this file private. Select **Import Local Rag rules & settings** only for a file you trust. Without that option the reader ignores the extension.
+
+- New sources keep their default tags, ordered rules (including disabled rules and automatic reads), manual priority, group, content type, news section, polling interval, link selector, newsroom override and shared-link limit. They fetch stories on the next sync.
+- Tracked topics, local areas and aliases, quality filters, interest weights and discovery mix travel with the file. Source references use feed URLs. Existing areas and preferences win on conflicts.
+- Stories, clips, notes, reading history, feedback, Firefox data, model settings and the classifier’s learned rules and evidence stay local.
+
+From the command line, use `--settings` for the extension and `--fresh` for future posts only.
+
 ```sh
 npm run import -- ~/Downloads/subscriptions.opml
+npm run import -- ~/Downloads/local-rag-settings.opml --settings
 npm run import -- ~/Downloads/following_accounts.csv --fresh
 ```
 
