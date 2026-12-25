@@ -2,7 +2,9 @@
 
 Local Rag is a personal news reader for people who are opinionated about who and what they follow and want control over the algorithm that decides what they see.
 
-You pick the news sites, blogs, people and YouTube channels. AI models running on your computer help group related stories, separate reporting from opinion and summarize articles. You decide which sources get priority and can see what the algorithm passed over.
+Follow news sites, blogs, Mastodon and Bluesky accounts, and YouTube channels. Local Rag reads RSS and Atom feeds and can extract article links from websites without a feed. You decide which sources get priority and can see what the algorithm passed over.
+
+In [Local Rag, my own personal newspaper](https://www.jillesvangurp.com/blog/2026-12-25-local-rag-my-own-personal-newspaper) I explain why I built this, with screenshots of my feeds, a discussion with a local LLM and the rules I use to filter out sports coverage in the FAZ.
 
 ## My own personal editor
 
@@ -24,11 +26,15 @@ Of course, if you use my defaults, you're still getting somebody else's take on 
 
 ## Start
 
-You can read feeds, take notes and search by keyword without installing AI models.
+You can read feeds, [import your subscriptions](#bulk-import), [set up rules](#source-rules), take notes and search by keyword without installing AI models.
+
+Optional [local models](#local-models) help group related stories, separate reporting from opinion, summarize and translate articles, and tune the rules. You can also [connect an assistant via MCP](#connect-an-assistant).
+
+If you downloaded the code from GitHub, [run it from source](#from-source). The launchers below come with a [packaged build](#build-a-zip-to-share).
 
 ### From a packaged ZIP
 
-Extract the entire ZIP into a new folder. Platform builds include Node.js. The smaller portable build needs [Node.js](https://nodejs.org/) 24.12 or newer. GitHub’s **Download ZIP** gives you the source code, so use the [source instructions](#from-source) for that download.
+Extract the entire ZIP into a new folder. Platform builds include Node.js. The smaller portable build needs [Node.js](https://nodejs.org/) 24.12 or newer.
 
 | System | Start the reader |
 | --- | --- |
@@ -44,11 +50,18 @@ For optional commands in this guide, replace `npm run` with `"./Local Rag.comman
 
 ### From source
 
-Install Node.js 24.12 or newer and npm. If you use nvm, run `nvm install` in the repository to use the version in `.nvmrc`.
+Install [Node.js](https://nodejs.org/) 24.12 or newer and npm. If you use nvm, run `nvm install` in the project folder to use the version in `.nvmrc`.
+
+Either [download the source ZIP](https://github.com/jillesvangurp/local-rag/archive/refs/heads/main.zip) and open a terminal in the extracted `local-rag-main` folder, or clone the repository with Git.
 
 ```sh
 git clone https://github.com/jillesvangurp/local-rag.git
 cd local-rag
+```
+
+In the project folder, run these two commands.
+
+```sh
 npm ci
 npm start
 ```
@@ -399,7 +412,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-With Ollama running and both models installed, `npm run compare:models` checks six English headlines against Dutch and German equivalents. On this small fixture Qwen found the correct English headline for 12 of 12 queries and all-minilm for 10 of 12. This is a regression sample, not a general accuracy estimate.
+To run `npm run compare:models`, start Ollama and install both `qwen3-embedding:0.6b` and `all-minilm`. The script checks six English headlines against their Dutch and German equivalents. On this small fixture Qwen found the correct English headline for 12 of 12 queries and all-minilm for 10 of 12. This small regression test says little about accuracy on other searches.
 
 Tests use temporary databases. The browser test can use an existing Chromium executable via `CHROMIUM`. To test the API manually without scheduled refresh or AI work, set `READER_NO_WORKERS=1`.
 
