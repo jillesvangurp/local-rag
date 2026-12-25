@@ -1,15 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
 import { execFile } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { dataDir } from './paths.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, readdirSync } from 'node:fs'
 import { all, one, run, db } from './db.ts'
 import { web } from './net.ts'
 
-const helper = fileURLToPath(
-  new URL('../data/Daybook Firefox.app/Contents/MacOS/DaybookFirefox', import.meta.url),
-)
+const helper = join(dataDir, 'Daybook Firefox.app/Contents/MacOS/DaybookFirefox')
 const picker = '@macOS'
 const root =
   process.env.READER_FIREFOX_PROFILES ||

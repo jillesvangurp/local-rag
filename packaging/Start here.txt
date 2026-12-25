@@ -1,0 +1,60 @@
+Local Rag
+=========
+
+Extract the entire ZIP into a new folder. The portable ZIP needs Node.js
+24.12 or newer (https://nodejs.org/). Platform builds include Node.
+
+macOS     Double-click Local Rag.command.
+Windows   Double-click Local Rag.cmd.
+Linux     In the extracted folder run  sh "./Local Rag.command"
+
+The reader opens in your browser. Keep the terminal open. Press Ctrl+C
+to stop it. If the browser stays closed, visit http://127.0.0.1:5317/
+or the address printed in the terminal. If the port is busy, stop the
+other copy first.
+
+Click Add source and paste the address of a blog, news site or feed.
+Preview it, then click Follow source. You can start reading without AI.
+
+Your library is in .local-rag in your home folder. To update, stop the
+reader, extract the new ZIP to a fresh folder and start it. You can then
+remove the old app folder. Do not delete .local-rag unless you want to
+erase your library.
+
+Optional features
+-----------------
+To use AI, run Ollama locally. Pull the models you want, then open
+Settings > Local models > Refresh list. The defaults are
+
+  ollama pull qwen3:4b
+  ollama pull qwen3-embedding:0.6b
+  ollama pull d3.1-nano:2b
+
+These downloads can take several gigabytes. The last is optional even
+with AI enabled. Choose Off for classification to rely on feed rules.
+
+From a terminal in this folder, run the launcher with an argument.
+On Windows use ".\Local Rag.cmd" instead of "./Local Rag.command".
+
+  "./Local Rag.command" --no-open
+  "./Local Rag.command" import subscriptions.opml
+  "./Local Rag.command" mcp:config
+
+The following setup commands require Bash. See README.md for prerequisites.
+
+  "./Local Rag.command" models
+  "./Local Rag.command" media:setup
+  "./Local Rag.command" firefox:build
+
+README.md also covers running from source. Use the launcher here in
+place of npm scripts. Source and updates are at
+https://github.com/jillesvangurp/local-rag
+
+Credits
+-------
+See LICENSE, dist/licenses.md and individual packages in
+node_modules. Bundled Node builds include runtime/LICENSE. Geographic
+data includes GeoNames via cities.json and all-the-cities (CC BY 4.0,
+https://www.geonames.org/), world-countries by Mohammed Le Doze and
+contributors (ODbL, see node_modules/world-countries/LICENSE) and
+Natural Earth via world-atlas.

@@ -24,22 +24,50 @@ Of course, if you use my defaults, you're still getting somebody else's take on 
 
 ## Start
 
-Use Node 24.12 or newer, npm, and Ollama. On macOS, install Ollama with `brew install ollama`.
+You can read feeds, take notes and search by keyword without installing AI models.
+
+### From a packaged ZIP
+
+Extract the entire ZIP into a new folder. Platform builds include Node.js. The smaller portable build needs [Node.js](https://nodejs.org/) 24.12 or newer. GitHub’s **Download ZIP** gives you the source code, so use the [source instructions](#from-source) for that download.
+
+| System | Start the reader |
+| --- | --- |
+| macOS | Double-click `Local Rag.command` |
+| Windows | Double-click `Local Rag.cmd` |
+| Linux | Run `sh "./Local Rag.command"` in the extracted folder |
+
+The launcher opens [Local Rag](http://127.0.0.1:5317/) in your browser. Leave the terminal open while you read. Press Ctrl+C to stop the server. Click **Add source**, paste a site or feed URL, then **Preview** and **Follow source**.
+
+The ZIP keeps your library in `.local-rag` in your home folder. To update, stop the reader and extract the next ZIP into a fresh folder. You can delete the old app folder once the new copy works. Both use the same library. The builds are unsigned, so your operating system may ask you to verify the download.
+
+For optional commands in this guide, replace `npm run` with `"./Local Rag.command"` or `".\Local Rag.cmd"` (Windows Command Prompt) from the extracted folder and omit the npm argument separator `--`. For example, on macOS you can import subscriptions with `"./Local Rag.command" import ~/Downloads/subscriptions.opml`. See `Start here.txt` in the ZIP for more examples.
+
+### From source
+
+Install Node.js 24.12 or newer and npm. If you use nvm, run `nvm install` in the repository to use the version in `.nvmrc`.
 
 ```sh
 git clone https://github.com/jillesvangurp/local-rag.git
 cd local-rag
-nvm use
 npm ci
-npm run build
-npm run local
+npm start
 ```
 
-Open [Local Rag](http://127.0.0.1:5317/). The local script starts Ollama if needed, downloads missing models and runs the reader. A clean checkout starts with an empty library. If Ollama is offline, `npm start` still serves the built UI, reads feeds, and supports keyword search. Run the build again after frontend changes.
+The first start builds the UI. Open [Local Rag](http://127.0.0.1:5317/). Run `npm run build` again after frontend changes. A checkout uses its own `data/` folder. To share an existing library, stop the running copy and set `READER_DATA_DIR` to the absolute path of that folder before launching the other copy.
 
-To use a different port, set `PORT` when starting Local Rag and when generating the MCP configuration. The optional Firefox add-on only connects to the default address.
+For either installation, set `PORT` to use a different port. Use the same value when generating the MCP configuration. The optional Firefox add-on only connects to the default address.
 
 ### Local models
+
+Install and start [Ollama](https://ollama.com/) if you want AI. Pull only the models you want. The defaults take several gigabytes together.
+
+```sh
+ollama pull qwen3:4b
+ollama pull qwen3-embedding:0.6b
+ollama pull d3.1-nano:2b
+```
+
+On macOS and Linux, the `models` launcher command or `npm run models` can start Ollama temporarily and download missing models for you. From source, `npm run local` also starts the reader and keeps Ollama running for the session.
 
 Open **Settings → Local models** to choose installed Ollama models. Install another with `ollama pull <model>`, then click **Refresh list**. The sizes shown are on disk. Memory usage depends on the model and context length.
 
@@ -294,7 +322,20 @@ Local chat asks you to apply changes before executing them. MCP clients can exec
 - The scheduler runs while the server is open. It uses conditional requests when available, backs off after failures, and skips unchanged title and feed text. Querylight combines BM25 and vector ranking over titles and feed text. Stored embeddings are reused for related stories, grouping and feedback.
 - Feed refresh, search indexing, automatic morning selections and opening a story leave the generative models idle. Automatic learning can run the analysis model independently when idle. The MCP tool `summarize` selects sentences from the source and translates them into English when needed. It also requests tags, names and a quality score. Model labels and chat responses can be wrong.
 - News, commentary and short articles from fast-moving feeds leave the main queue after four days, social posts after two, and other articles and videos after 90. Level 5 sources, low-volume level 4 publications and saved stories bypass these display cutoffs. The archive keeps ordinary unread items for 90 days from ingestion and read, visited, or skipped items for 30. Ratings extend retention for 180 days from the vote. Unsaved extracted bodies expire at 30 days. A URL record lasts another 90 days after deletion to suppress reimports.
-- SQLite lives in `data/daybook.sqlite` by default. Override with `READER_DB`. Model files live in Ollama's store. Chat history stays in the open panel.
+- SQLite lives in `data/daybook.sqlite` for source installs and `~/.local-rag/daybook.sqlite` for packaged installs. Set `READER_DATA_DIR` to move the library, audio cache and optional helpers together, or `READER_DB` to override just the database path. Model files live in Ollama's store. Chat history stays in the open panel.
+
+## Build a ZIP to share
+
+From a checkout with `npm ci` completed, use an official Node distribution with its bundled license. Packaging uses `zip` and `unzip` on macOS and Linux, or `tar.exe` on Windows.
+
+```sh
+npm run package
+npm run package -- --portable
+```
+
+The first command bundles the current Node executable for your OS and CPU. The second leaves Node out and includes both launchers. Both produce a ZIP and SHA-256 checksum under `release/`. The builder installs locked server dependencies in a clean directory, builds the UI there and includes the runtime files. It leaves out your library, models, environment files and development tools. Each build extracts and starts the ZIP in a temporary home, checks the UI and map, tests a busy port and verifies that a saved topic survives moving the app folder.
+
+The manual **Build Local Rag downloads** workflow builds on macOS, Windows and Linux and saves the results as workflow artifacts. It does not publish a release.
 
 ## Verify
 

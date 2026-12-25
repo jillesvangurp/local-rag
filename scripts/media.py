@@ -1,5 +1,6 @@
 """Local speech recognition and public YouTube metadata, never browser cookies."""
 import json
+import os
 import re
 import sys
 
@@ -24,7 +25,7 @@ def youtube(key):
 def transcribe(path=None):
     from faster_whisper import WhisperModel
     model = WhisperModel('base', device='cpu', compute_type='int8',
-                         download_root='data/whisper', local_files_only=bool(path))
+                         download_root=os.path.join(os.environ.get('READER_DATA_DIR') or 'data', 'whisper'), local_files_only=bool(path))
     if path:
         import subprocess
         import numpy as np

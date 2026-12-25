@@ -4,6 +4,7 @@ import { activity, opml, maintain, prepareOffline } from './library.ts'
 import { prepareMorning } from './desk.ts'
 import { nextVideo, audioFile } from './media.ts'
 import express from 'express'
+import { spawn } from 'node:child_process'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { execute, mcp, chat } from './tools.ts'
@@ -262,8 +263,25 @@ async function tick() {
     syncing = false
   }
 }
-app.listen(port, '127.0.0.1', () => {
-  console.log('Local Rag http://127.0.0.1:' + port)
+app.listen(port, '127.0.0.1', (error) => {
+  if (error) {
+    console.error(
+      (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
+        ? `Port ${port} is already in use. Stop the other reader or choose a different PORT.`
+        : error.message,
+    )
+    process.exitCode = 1
+    return
+  }
+  const url = 'http://127.0.0.1:' + port
+  console.log('Local Rag ' + url)
+  if (process.env.READER_OPEN === '1') {
+    const opener =
+      process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open'
+    const browser = spawn(opener, [url], { stdio: 'ignore' })
+    browser.on('error', () => console.warn('Open ' + url + ' in your browser.'))
+    browser.unref()
+  }
   prune()
   setInterval(() => prune(), 3600000).unref()
   if (!process.env.READER_NO_WORKERS) {

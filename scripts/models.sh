@@ -6,8 +6,8 @@ if ! command -v ollama >/dev/null; then
   exit 1
 fi
 if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-  mkdir -p data
-  ollama serve >data/ollama.log 2>&1 &
+  mkdir -p "${READER_DATA_DIR:-data}"
+  ollama serve >"${READER_DATA_DIR:-data}/ollama.log" 2>&1 &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true' EXIT
   for attempt in {1..20}; do

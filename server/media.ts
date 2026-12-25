@@ -6,11 +6,16 @@ import { z } from 'zod'
 import { story, run, one, hash, day } from './db.ts'
 import { pool, download } from './net.ts'
 import { generate } from './generate.ts'
-const python = 'data/media-env/bin/python'
+import { join } from 'node:path'
+import { audioDir, dataDir } from './paths.ts'
+
+const python = join(dataDir, 'media-env/bin/python')
+const mediaScript = join(import.meta.dirname, '../scripts/media.py')
 async function helper(cmd: string, key: string) {
-  if (!existsSync(python)) throw Error('Run npm run media:setup to install local media tools.')
+  if (!existsSync(python))
+    throw Error('Run the launcher with media:setup, or use npm run media:setup in a source checkout.')
   try {
-    const { stdout } = await promisify(execFile)(python, ['scripts/media.py', cmd, key], {
+    const { stdout } = await promisify(execFile)(python, [mediaScript, cmd, key], {
       timeout: cmd === 'youtube' ? 45000 : 1800000,
       maxBuffer: 16000000,
     })
@@ -82,12 +87,12 @@ const audios = new Map<number, Promise<Buffer>>()
 export function audioFile(id: number) {
   const s = story(id)
   if (!s?.audio || !s.media) throw Error('Not a podcast enclosure')
-  const file = 'data/audio/' + hash(s.media)
+  const file = join(audioDir, hash(s.media))
   if (!audios.has(id))
     audios.set(
       id,
       (async () => {
-        await mkdir('data/audio', { recursive: true })
+        await mkdir(audioDir, { recursive: true })
         if (existsSync(file)) return readFile(file)
         const page = await download(s.media, {}, 5, { audio: true })
         if (!/^(audio\/|application\/octet-stream)/i.test(page.headers['content-type'] || ''))

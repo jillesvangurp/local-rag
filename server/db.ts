@@ -4,14 +4,15 @@ import { shelf, type SourceSection } from './genre.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { dataDir } from './paths.ts'
 import { fetchFeed, isYouTubeShort, type Entry } from './feeds.ts'
 import { web, DeferredRequest } from './net.ts'
 import { fetchPublication, type Publication } from './publication.ts'
 
 export const day = 86400000
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-const file = process.env.READER_DB || 'data/daybook.sqlite'
+const file = process.env.READER_DB || join(dataDir, 'daybook.sqlite')
 mkdirSync(dirname(file), { recursive: true })
 export const db = new DatabaseSync(file)
 db.exec(`

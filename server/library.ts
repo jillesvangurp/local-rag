@@ -1,5 +1,6 @@
 import { readdir, unlink, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { audioDir } from './paths.ts'
 import { story, run, one, all, day, ingest, sources, eligibleEntry } from './db.ts'
 import { current, details, done } from './rank.ts'
 import { ensureBody } from './ai.ts'
@@ -31,9 +32,9 @@ export function opml() {
   )
 }
 export async function maintain() {
-  for (const name of await readdir('data/audio').catch(() => [])) {
+  for (const name of await readdir(audioDir).catch(() => [])) {
     if (!/^[a-f0-9]{64}$/.test(name)) continue
-    const file = join('data/audio', name)
+    const file = join(audioDir, name)
     if ((await stat(file)).mtimeMs < Date.now() - day * 7) await unlink(file)
   }
   run('delete from offline_images where story in(select id from stories where saved=0)')
