@@ -150,32 +150,152 @@ test('incremental ingestion preserves user state and only invalidates changed te
   assert.equal(story(1)?.seen, 10)
   assert.equal(story(1)?.saved, 1)
 })
-test('shelf lives, channel order, skip, catch up and Firefox matching', async () => {
+test('publisher slug changes update a story in place, including corrected headlines', async () => {
+  const cases = [
+    [
+      'https://www.nbcnews.com/video/santa-across-275842117932',
+      'https://www.nbcnews.com/video/santa-around-275842117932',
+    ],
+    ['https://www.faz.net/a/old-accg-201741734.html', 'https://www.faz.net/b/new-201741734.html'],
+    ['https://www.nu.nl/a/6420928/singaporte.html', 'https://www.nu.nl/a/6420928/singapore.html'],
+  ]
+  for (const [i, [url, corrected]] of cases.entries()) {
+    const original = { ...entry(i, i), url }
+    const next = { ...original, url: corrected, title: i === 2 ? 'Singapore' : original.title }
+    const id = i + 1
+    assert.equal(ingest(1, [original]), 1)
+    run("update stories set saved=1,seen=10,summary='Summary' where id=?", id)
+    assert.equal(ingest(1, [next], true), 0)
+    assert.equal(story(id)?.url, url)
+    assert.equal(ingest(1, [next]), 0)
+    assert.equal(story(id)?.url, corrected)
+    assert.equal(story(id)?.title, next.title)
+    assert.equal(story(id)?.saved, 1)
+    assert.equal(story(id)?.seen, 10)
+    assert.equal(story(id)?.summary, i === 2 ? '' : 'Summary')
+  }
+  assert.equal((await browse({ view: 'all' })).stories.length, 3)
+})
+
+test('legacy URL aliases share read state and count once before filters and pagination', async () => {
+  const original = {
+    ...entry(1),
+    url: 'https://www.nu.nl/a/6420928/singaporte.html',
+    title: 'Buschauffeur in Singaporte',
+  }
+  const corrected = {
+    ...original,
+    url: 'https://www.nu.nl/a/6420928/singapore.html',
+    title: 'Buschauffeur in Singapore',
+  }
+  // Simulate two rows created by the old URL-only importer.
+  ingest(1, [original, { ...corrected, published: original.published - 1 }, entry(3, 1)])
+  run('update stories set published=? where id=2', original.published)
+  run('update stories set seen=10 where id=1')
+  const filter = { view: 'all', source: 1, latest: true, limit: 1, aggregate: true } as const
+  const page = await browse(filter)
+  assert.equal(page.facets?.total, 2)
+  assert.equal(page.stories[0].title, corrected.title)
+  assert.equal(page.stories[0].reports, 1)
+  assert.equal(page.stories[0].read, true)
+  assert.equal((await browse({ ...filter, offset: 1 })).stories[0].id, 3)
+  assert.equal((await browse({ ...filter, hideRead: true })).stories[0].id, 3)
+  assert.equal(info().unread, 1)
+  assert.deepEqual(
+    await execute('article', { id: 1, preview: true }),
+    await execute('article', { id: 2, preview: true }),
+  )
+  await execute('feedback', { id: 2, action: 'unread' })
+  assert.equal(info().unread, 2)
+  await execute('feedback', { id: 1, action: 'read' })
+  assert.equal((await browse({ view: 'all', unread: true })).stories[0].id, 3)
+  assert.equal((await browse({ view: 'history' })).stories[0].id, 2)
+})
+
+test('an older rated copy stays accessible without moving the sync cursor backward', async () => {
+  const item = { ...entry(1), url: 'https://www.faz.net/a/first-201741734.html' }
+  ingest(1, [
+    item,
+    { ...item, url: 'https://www.faz.net/a/second-201741734.html', published: item.published - 1 },
+  ])
+  run('update stories set vote=1 where id=1')
+  run('update stories set published=? where id=2', item.published)
+  assert.equal(info().latestStory, 2)
+  assert.equal((await browse({ view: 'all' })).stories[0].id, 1)
+  await execute('annotate', { id: 2, note: 'Follow up' })
+  await execute('feedback', { id: 2, action: 'neutral' })
+  const annotated = await browse({ view: 'all', annotated: true })
+  assert.equal(annotated.stories[0].note, 'Follow up')
+  await execute('annotate', { id: 2, note: '' })
+  const result = await browse({ view: 'all' })
+  assert.equal(result.stories.length, 1)
+  assert.equal(result.stories[0].id, 2)
+  assert.equal(result.stories[0].vote, 0)
+})
+
+test('feed identity keeps other editions, reports, sources and social posts distinct', () => {
+  const a = {
+    ...entry(1),
+    url: 'https://www.faz.net/a/ticker-201741734.html',
+    excerpt: 'Full report. '.repeat(10),
+  }
+  const b = { ...a, url: 'https://www.faz.net/b/changed-201741734.html' }
+  assert.equal(
+    ingest(1, [
+      a,
+      { ...b, published: a.published - 1000 },
+      { ...a, url: 'https://www.faz.net/a/other-201741735.html' },
+    ]),
+    3,
+  )
+  assert.equal(ingest(2, [b]), 1)
+  const first = { ...a, url: 'https://example.net/old' }
+  const second = { ...a, url: 'https://example.net/new' }
+  assert.equal(ingest(1, [first, second]), 1)
+  assert.equal(ingest(3, [first, second]), 2)
+  assert.equal(
+    ingest(1, [
+      { ...first, url: 'https://elsewhere.test/old' },
+      { ...first, excerpt: 'Other report' },
+    ]),
+    2,
+  )
+  assert.equal(
+    ingest(1, [{ ...first, url: 'https://example.net/listen', media: 'https://example.net/show.mp3' }]),
+    1,
+  )
+  assert.equal(info().total, 10)
+})
+
+test('shelf lives, channel order, subscription cutoff and Firefox matching', async () => {
   await execute('edit_source', { id: 1, priority: 5 })
   ingest(1, [entry(1, 30)])
   ingest(2, [entry(2, 5)])
   ingest(3, [entry(3, 3)])
   ingest(4, [entry(4, 1), entry(5, 20)])
   assert.deepEqual(
-    (await browse({ view: 'queue' })).stories.map((s) => s.id),
+    (await browse({ view: 'all', unread: true })).stories.map((s) => s.id),
     [4, 5, 1],
   )
   assert.deepEqual(
-    (await browse({ view: 'queue', shelf: 'YouTube' })).stories.map((s) => s.id),
+    (await browse({ view: 'all', unread: true, shelf: 'YouTube' })).stories.map((s) => s.id),
     [4, 5],
   )
   assert.deepEqual(
-    (await browse({ view: 'queue', oldest: true })).stories.map((s) => s.id),
+    (await browse({ view: 'all', unread: true, oldest: true })).stories.map((s) => s.id),
     [1, 5, 4],
   )
   assert.equal(info().quiet, 1)
   assert.equal((await browse({ view: 'all' })).stories.length, 5)
-  assert.equal((await browse({ category: 'video', view: 'queue', latest: true })).stories[0].id, 4)
-  await execute('feedback', { id: 4, action: 'skip' })
+  assert.equal(
+    (await browse({ category: 'video', view: 'all', unread: true, latest: true })).stories[0].id,
+    4,
+  )
+  await execute('feedback', { id: 4, action: 'read' })
   assert.equal(story(4)?.vote, 0)
   assert.equal(catchUp(4), 1)
   ingest(4, [entry(6, 0.5)])
-  assert.equal((await browse({ view: 'queue', source: 4 })).stories.length, 0)
+  assert.equal((await browse({ view: 'all', unread: true, source: 4 })).stories.length, 0)
   run('update stories set visited=1 where id=1')
   assert.equal(info().quiet, 0)
   await execute('feedback', { id: 1, action: 'unread' })
@@ -203,9 +323,21 @@ test('feedback, diversity and related coverage use local vectors', async () => {
   run(`update stories set links='["https://www.fresh.com/post"]' where id=3`)
   assert.ok(suggestions().some((d) => d.name === 'fresh.com'))
 })
-test('expiry preserves saved and recent votes and prevents resurrection', async () => {
+test('retired views and actions are unavailable through the shared tools', async () => {
+  ingest(1, [entry(1)])
+  for (const view of ['queue', 'saved', 'skipped']) await assert.rejects(execute('browse', { view }))
+  for (const action of ['save', 'unsave', 'skip'])
+    await assert.rejects(execute('feedback', { id: 1, action }))
+  await assert.rejects(execute('edit_source', { id: 1, action: 'catch_up' }))
+  for (const tool of ['clip', 'backlog']) await assert.rejects(execute(tool, {}), /Unknown tool/)
+  const card = (await browse()).stories[0]
+  assert.equal('saved' in card || 'skipped' in card || 'saved' in info(), false)
+  assert.equal(card.unread, true)
+})
+
+test('expiry preserves legacy bookmarks and recent votes and prevents resurrection', async () => {
   ingest(1, [entry(1), entry(2), entry(3), entry(4)])
-  await execute('feedback', { id: 1, action: 'save' })
+  run('update stories set saved=1 where id=1')
   await execute('feedback', { id: 2, action: 'like' })
   await execute('feedback', { id: 3, action: 'read' })
   prune(Date.now() + 31 * day)
@@ -281,7 +413,7 @@ test('source budgets filter recommendations while the minimum works across views
   for (const [i, count] of [1, 3, 7, 15, 18].entries()) {
     await execute('edit_source', { id: 2, priority: i + 1 })
     assert.equal((await browse()).stories.length, count)
-    assert.equal((await browse({ view: 'queue' })).stories.length, 18)
+    assert.equal((await browse({ view: 'all', unread: true })).stories.length, 18)
     assert.equal((await browse({ view: 'all', minPriority: 4 })).stories.length, i < 3 ? 0 : 18)
   }
   await execute('edit_source', { id: 1, priority: 5 })
@@ -613,13 +745,12 @@ test('old Shorts are absent from browsing, recommendations, AI and MCP even at p
   ingest(4, [entry(1), entry(2)])
   run("update stories set url='https://www.youtube.com/shorts/old',saved=1 where id=1")
   run("update stories set encoder=?,vector='[1,0]'", encoder)
-  for (const view of ['queue', 'all', 'quiet'] as const) {
+  for (const view of ['all', 'quiet'] as const) {
     assert.deepEqual(
       (await browse({ view })).stories.map((s) => s.id),
       [2],
     )
   }
-  assert.equal((await browse({ view: 'saved' })).stories.length, 0)
   assert.equal(info().sources.find((s) => s.id === 4)?.unread, 1)
   assert.deepEqual(related(2), [])
   assert.deepEqual(
@@ -675,4 +806,151 @@ test('All stories aggregates full filtered results by publication, priority and 
   )
   assert.equal((await browse({ view: 'all', offset: 1, aggregate: true })).facets, undefined)
   assert.equal((await browse({ view: 'all', aggregate: true, tags: ['missing'] })).facets?.total, 0)
+})
+
+test('Reader lists the complete active archive by publication time and pages across ties', async () => {
+  const { readerStream } = await import('../server/reader.ts')
+  const published = Date.now() - 7 * day
+  ingest(1, [{ ...entry(1), published: published + 2000 }])
+  ingest(2, [{ ...entry(2), published: published + 1000 }])
+  ingest(3, [
+    { ...entry(3), published },
+    { ...entry(4), published },
+  ])
+  ingest(4, [entry(5)])
+  run('update sources set active=0 where id=4')
+  run("update sources set manual_priority=1, shelf='Blogs' where id in (1,2)")
+  run("update stories set seen=1, vote=-1, read_priority='avoid' where id=1")
+  run('update stories set skipped=1 where id=2')
+  run('update stories set overrides=? where id=3', JSON.stringify({ shared: true, starred: true }))
+  const first = (await execute('reader_stream', {
+    limit: 3,
+    minPriority: 5,
+    unread: true,
+    oldest: true,
+  })) as ReturnType<typeof readerStream>
+  assert.deepEqual(
+    first.stories.map((s) => s.id),
+    [1, 2, 4],
+  )
+  assert.equal(first.more, true)
+  assert.deepEqual(first.counts?.unread, { 3: 2 })
+  assert.equal(first.counts?.starredUnread, 1)
+  assert.equal(first.counts?.through, 4)
+  ingest(3, [entry(6)])
+  const next = readerStream({ scope: 'all', before: first.stories[2], limit: 3 })
+  assert.deepEqual(
+    next.stories.map((s) => s.id),
+    [3],
+  )
+  assert.equal(next.more, false)
+  assert.deepEqual(
+    readerStream({ scope: 'Blogs', limit: 20 }).stories.map((s) => s.id),
+    [1, 2],
+  )
+  assert.deepEqual(
+    readerStream({ scope: 3, limit: 20 }).stories.map((s) => s.id),
+    [6, 4, 3],
+  )
+  assert.deepEqual(
+    readerStream({ scope: 'starred', limit: 20 }).stories.map((s) => s.id),
+    [3],
+  )
+})
+
+test('Rag Reader marks a complete list including later pages, keeping other scopes and new arrivals unread', async () => {
+  const { readerStream, markReaderRead } = await import('../server/reader.ts')
+  ingest(
+    1,
+    Array.from({ length: 64 }, (_, i) => entry(i + 1)),
+  )
+  ingest(2, [entry(65)])
+  ingest(3, [entry(66), entry(67)])
+  ingest(4, [entry(68)])
+  run("update sources set shelf='Blogs' where id in (1,2)")
+  run('update sources set active=0 where id=4')
+  run('update stories set seen=123 where id=1')
+  run('update stories set visited=1 where id=2')
+  run('update stories set overrides=? where id in (3,66)', JSON.stringify({ starred: true }))
+  const page = readerStream({ scope: 1, limit: 60 })
+  assert.ok(page.more)
+  const through = page.counts!.through
+  ingest(1, [entry(69, 5)])
+  const source = markReaderRead({ scope: 1, through, filter: {} })
+  assert.equal(source.marked.length, 62)
+  assert.ok(story(64)?.seen)
+  assert.equal(story(1)?.seen, 123)
+  assert.equal(story(2)?.visited, 1)
+  assert.equal(story(65)?.seen, 0)
+  assert.equal(story(69)?.seen, 0)
+  assert.ok(source.counts)
+  assert.deepEqual(source.counts.unread, { 2: 1, 3: 2 })
+  assert.equal(source.counts.starredUnread, 1)
+  assert.deepEqual(markReaderRead({ scope: 'Blogs', through, filter: {} }).marked, [65])
+  assert.deepEqual(markReaderRead({ scope: 'starred', through, filter: {} }).marked, [66])
+  assert.deepEqual(markReaderRead({ scope: 'all', through, filter: {} }).marked, [67])
+  assert.equal(story(68)?.seen, 0)
+  assert.equal(story(69)?.seen, 0)
+  assert.deepEqual(markReaderRead({ scope: 'all', through, filter: {} }).marked, [])
+})
+
+test('Reader Explore filters the list, tree and bulk read selection before pagination', async () => {
+  const { readerStream, markReaderRead } = await import('../server/reader.ts')
+  ingest(1, [entry(1), entry(2, 1), entry(3, 10)])
+  ingest(2, [entry(4)])
+  ingest(3, [entry(5)])
+  run('update stories set overrides=? where id in (1,2,3,4)', JSON.stringify({ shared: true }))
+  run('update stories set seen=1 where id=4')
+  const filter = { tags: ['shared'], publishedHours: 72 }
+  const page = readerStream({ scope: 'all', filter, limit: 1 })
+  assert.equal(page.facets?.total, 3)
+  assert.deepEqual(page.counts?.matching, { 1: 2, 2: 1 })
+  assert.deepEqual(page.counts?.unread, { 1: 2 })
+  assert.ok(page.more)
+  const { through, filter: applied } = page.counts!
+  const next = readerStream({
+    scope: 'all',
+    before: page.stories[0],
+    filter: applied,
+    through,
+    limit: 10,
+  })
+  assert.equal(next.stories.length, 2)
+  assert.equal(next.stories.at(-1)?.id, 2)
+  const source = readerStream({ scope: 1, filter, limit: 10 })
+  assert.equal(source.facets?.total, 2)
+  assert.deepEqual(source.counts?.matching, page.counts?.matching)
+  const one = readerStream({
+    scope: 'all',
+    limit: 10,
+    filter: { ...filter, hideRead: true, publicationRange: { until: Date.now() - day / 2 } },
+  })
+  assert.deepEqual(one.counts?.matching, { 1: 1 })
+  assert.deepEqual(
+    one.stories.map((s) => s.id),
+    [2],
+  )
+  assert.equal(
+    one.facets?.timeline.reduce((a, b) => a + b, 0),
+    2,
+  )
+  const marked = markReaderRead({ scope: 'all', filter: one.counts!.filter, through })
+  assert.deepEqual(marked.marked, [2])
+  assert.equal(marked.facets?.total, 0)
+  assert.equal(story(1)?.seen, 0)
+  assert.equal(story(3)?.seen, 0)
+  assert.equal(story(4)?.seen, 1)
+  assert.equal(story(5)?.seen, 0)
+  const tier = readerStream({
+    scope: 'all',
+    limit: 10,
+    filter: {
+      excludeTags: ['shared'],
+      readPriority: readerStream({ scope: 3, limit: 1 }).stories[0].readPriority,
+    },
+  })
+  assert.deepEqual(
+    tier.stories.map((s) => s.id),
+    [5],
+  )
 })

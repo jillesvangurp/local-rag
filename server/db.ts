@@ -1,3 +1,4 @@
+import { articleKey } from './story-identity.ts'
 import { postAttachments, postUri } from './bluesky.ts'
 import { deskSchema, learningSchema } from './schema.ts'
 import { shelf, type SourceSection } from './genre.ts'
@@ -191,11 +192,24 @@ export function ingest(id: number, entries: Entry[], insertOnly = false) {
       continue
     const feedLinks = e.postLinks ? JSON.stringify(e.postLinks) : null
     const fingerprint = hash(e.title + '\n' + e.excerpt)
-    const old = one<Pick<Story, 'id' | 'fingerprint' | 'publication'>>(
+    type Existing = Pick<Story, 'id' | 'fingerprint' | 'publication'>
+    let old = one<Existing>(
       'select id,fingerprint,publication from stories where source=? and url=?',
       id,
       e.url,
     )
+    if (!old && publisher && !e.undated) {
+      const key = articleKey(publisher, { ...e, fingerprint })
+      if (key) {
+        old = all<Existing & Pick<Story, 'url' | 'excerpt' | 'media'>>(
+          `select id,fingerprint,publication,url,media,excerpt from stories
+           where source=? and published=? and publication='time' order by id desc`,
+          id,
+          e.published,
+        ).find((row) => articleKey(publisher, row) === key)
+        if (old && !insertOnly) run('update stories set url=? where id=?', e.url, old.id)
+      }
+    }
     if (old) {
       if (insertOnly) continue
       if (!e.undated && old.publication !== 'time')
@@ -242,7 +256,6 @@ export function ingest(id: number, entries: Entry[], insertOnly = false) {
       if (old.fingerprint !== fingerprint) {
         run('delete from analysis_cache where story=?', old.id)
         run('delete from source_links where story=?', old.id)
-        run('delete from offline_images where story=?', old.id)
         run(
           `update stories set title=?,excerpt=?,image=?,gallery=null,bsky_links=null,media=?,section=?,genre='',genre_detail='',genre_confidence=null,genre_version='',read_priority='',read_confidence=0,geography='null',fingerprint=?,extracted=0,body='',links='[]',summary='',tags='[]',entities='[]',analysis='',quality=0.5,vector=null where id=?`,
           e.title,
@@ -560,9 +573,15 @@ export async function refresh(
 export function prune(now = Date.now()) {
   run('delete from history where expires<?', now)
   run('delete from sync_log where recorded<?', now - 30 * day)
-  run(`update stories set body='',links='[]' where saved=0 and arrived<? and body!=''`, now - 30 * day)
+  // Preserve legacy bookmarks and keep notes with their article until cleared.
+  const disposable = 'saved=0 and id not in (select story from annotations)'
+  run(
+    `update stories set body='',links='[]' where ${disposable} and arrived<? and body!=''`,
+    now - 30 * day,
+  )
   const expired =
-    'saved=0 and (seen>0 or visited=1 or skipped>0 or source not in (select id from sources where manual_priority=5 and active=1)) and (arrived<? or ((seen>0 or visited=1 or skipped>0) and arrived<?)) and voted<?'
+    disposable +
+    ' and (seen>0 or visited=1 or skipped>0 or source not in (select id from sources where manual_priority=5 and active=1)) and (arrived<? or ((seen>0 or visited=1 or skipped>0) and arrived<?)) and voted<?'
   const cutoffs = [now - 90 * day, now - 30 * day, now - 180 * day]
   run(
     'insert or replace into history select source,url,? from stories where ' + expired,

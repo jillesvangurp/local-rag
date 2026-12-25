@@ -1,28 +1,42 @@
 import { useLayoutEffect } from 'react'
 import type { Filter } from './client.ts'
-import { pages, type Place } from './desk.tsx'
+import type { Place } from './desk.tsx'
 
+export const readerName = 'Rag Reader'
 export type Destination = { filter: Filter; place?: Place; story?: number }
-type Entry = Destination & { depth: number; scroll: number }
+type Entry = Destination & { depth: number; scroll: number; readerDepth?: number }
 
 export function readEntry(): Entry {
-  if (history.state?.reader) return history.state.reader
+  const entry: Entry | undefined = history.state?.reader
+  if (entry) {
+    if (entry.place?.page === 'Google Reader')
+      return { ...entry, place: { ...entry.place, page: readerName } }
+    // Older tabs can restore a retired view on reload or Back.
+    const view = String(entry.filter.view)
+    if (['queue', 'saved', 'skipped'].includes(view)) {
+      const filter: Filter = { ...entry.filter, view: 'all' }
+      if (view === 'queue' && (filter.source || filter.shelf)) filter.unread = true
+      return { ...entry, filter }
+    }
+    return entry
+  }
   const filter: Filter = { view: 'home', minPriority: Number(localStorage.getItem('minimum')) || 1 }
   if (location.hash === '#all') filter.view = 'all'
   let place: Place | undefined
-  if (location.hash.startsWith('#clip=')) place = { page: pages[4][0] }
   if (location.hash === '#sync') place = { page: 'Sync dashboard' }
   if (location.hash === '#news-map') place = { page: 'News Map' }
+  if (location.hash === '#reader') place = { page: readerName, scope: 'all' }
   if (location.hash === '#shared') place = { page: 'Shared links' }
   return { filter, place, depth: 0, scroll: 0 }
 }
 
 function address({ filter, place }: Destination) {
-  let hash = !place && filter.view === 'all' && !filter.source && !filter.query ? '#all' : ''
+  let hash =
+    !place && filter.view === 'all' && !filter.source && !filter.shelf && !filter.query ? '#all' : ''
   if (place?.page === 'Sync dashboard') return '#sync'
   if (place?.page === 'News Map') hash = '#news-map'
+  if (place?.page === readerName) hash = '#reader'
   if (place?.page === 'Shared links') hash = '#shared'
-  if (place?.page === pages[4][0] && location.hash.startsWith('#clip=')) hash = location.hash
   return location.pathname + location.search + hash
 }
 
@@ -33,7 +47,13 @@ export function replaceEntry(entry: Entry) {
 
 export function pushEntry(from: Entry, to: Destination): Entry {
   // Browser Back steps through articles. The reader's Back to list skips the whole run.
-  const next = { ...to, depth: to.story ? from.depth + 1 : 0, scroll: 0 }
+  const next: Entry = { ...to, depth: to.story ? from.depth + 1 : 0, scroll: 0 }
+  // Exit Reader returns through folder changes to the view that launched it.
+  // A tab opened directly at #reader has no such history entry.
+  if (to.place?.page === readerName) {
+    if (from.place?.page !== readerName) next.readerDepth = 1
+    else if (from.readerDepth) next.readerDepth = from.readerDepth + 1
+  }
   const same =
     from.story === to.story &&
     JSON.stringify(from.place) === JSON.stringify(to.place) &&

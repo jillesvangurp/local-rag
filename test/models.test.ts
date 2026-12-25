@@ -166,9 +166,6 @@ test('place searches use fresh dated results, validate citations and honor expli
   replies.push({ tool: 'browse' }, { query: '', filters: [{ area: 'Cuba' }] }, { findings: [] })
   const fallback = await chat({ messages })
   assert.match(fallback.text, /Cuba hosts a summit/)
-  replies.push({ tool: 'library' }, { query: 'Cuba', filters: [] })
-  const saved = await chat({ messages: [{ role: 'user', content: 'Show my saved stories about Cuba' }] })
-  assert.match(saved.text, /No stories matched/)
   run('update stories set seen=1 where id=1')
   replies.push(
     { tool: 'browse' },

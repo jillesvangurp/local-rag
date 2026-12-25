@@ -1,11 +1,9 @@
 import { readdir, unlink, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { audioDir } from './paths.ts'
-import { story, run, one, all, day, ingest, sources, eligibleEntry } from './db.ts'
+import { story, run, one, all, day, sources, eligibleEntry } from './db.ts'
 import { current, details, done } from './rank.ts'
-import { ensureBody } from './ai.ts'
-import { extract, fetchFeed, isYouTubeShort, type Feed } from './feeds.ts'
-import { web, download } from './net.ts'
+import { fetchFeed, type Feed } from './feeds.ts'
 import { shelf } from './tags.ts'
 
 export function opml() {
@@ -37,7 +35,6 @@ export async function maintain() {
     const file = join(audioDir, name)
     if ((await stat(file)).mtimeMs < Date.now() - day * 7) await unlink(file)
   }
-  run('delete from offline_images where story in(select id from stories where saved=0)')
 }
 export function activity(id: number, seconds: number) {
   if (!story(id)) throw Error('Unknown story')
@@ -69,7 +66,7 @@ export function healthReport(days = 90) {
       copies.set(s.url, seen)
     }
   const useful = (s: (typeof items)[number]) =>
-    s.vote > 0 || s.saved || s.signal === 'dissent' || (s.seen && !s.signal && s.vote >= 0)
+    s.vote > 0 || s.signal === 'dissent' || (s.seen && !s.signal && s.vote >= 0)
   const rows = [...publishers.values()]
     .filter((p) => p.active)
     .map((p) => {
@@ -112,113 +109,11 @@ export function healthReport(days = 90) {
     broken: rows.filter((r) => r.error).length,
   }
 }
-export function clearBacklog(o: {
-  before: number
-  maxPriority: number
-  shelf?: string
-  source?: number
-  apply?: boolean
-}) {
-  const matches = current().items.filter(
-    (s) =>
-      s.publisher.active &&
-      !done(s) &&
-      !s.saved &&
-      s.publisher.priority <= o.maxPriority &&
-      s.published < o.before &&
-      (!o.source || o.source === s.source) &&
-      (!o.shelf || s.publisher.shelf === o.shelf),
-  )
-  if (o.apply && matches.length)
-    run(
-      'update stories set skipped=? where saved=0 and seen=0 and visited=0 and id in (select value from json_each(?))',
-      Date.now(),
-      JSON.stringify(matches.map((s) => s.id)),
-    )
-  return { count: matches.length, applied: !!o.apply }
-}
 export function annotate(id: number, note: string) {
-  if (!story(id)) throw Error('Unknown story')
+  id = details(id).id
   if (!note.trim()) run('delete from annotations where story=?', id)
-  else {
-    run('insert or replace into annotations values(?,?,?)', id, note, Date.now())
-    run('update stories set saved=1 where id=?', id)
-  }
+  else run('insert or replace into annotations values(?,?,?)', id, note, Date.now())
   return details(id)
-}
-const saving = new Map<number, Promise<void>>()
-export function cacheStory(id: number) {
-  if (!saving.has(id))
-    saving.set(
-      id,
-      storeArticle(id).finally(() => saving.delete(id)),
-    )
-  return saving.get(id)!
-}
-export async function prepareOffline() {
-  const entries = all<{ id: number }>(`select s.id from readable s where saved=1 and
-   ((body='' and media='') or (image!='' and not exists(select 1 from offline_images i where i.story=s.id)))`)
-  await Promise.all(
-    Array.from({ length: 6 }, async () => {
-      let item
-      while ((item = entries.pop())) await cacheStory(item.id).catch(() => {})
-    }),
-  )
-}
-async function storeArticle(id: number) {
-  const s = story(id)
-  if (!s?.saved) return
-  await ensureBody(s)
-  const row = story(id)
-  if (!row?.image || one('select 1 from offline_images where story=?', id)) return
-  const image = await download(row.image)
-  const type = image.headers['content-type']?.split(';')[0]
-  if (type && /^image\/(?:png|jpe?g|gif|webp|avif)$/.test(type) && story(id)?.saved)
-    run('insert or replace into offline_images values(?,?,?)', id, type, image.data)
-}
-export async function clip(url: string) {
-  const valid = web(url)
-  if (!valid || isYouTubeShort(valid)) throw Error('Use a public article URL')
-  let item = one<{ id: number }>('select id from readable where url=?', valid)
-  if (!item) {
-    const page = await extract(valid)
-    if (!page.body) throw Error('No readable article')
-    run(
-      "insert or ignore into sources(name,url,site,kind,mode,shelf,category,due) values('Clippings','https://clippings.invalid/','https://clippings.invalid/','Clip','auto','Blogs','article',?)",
-      Number.MAX_SAFE_INTEGER,
-    )
-    const publisher = one<{ id: number }>("select id from sources where kind='Clip'")!
-    ingest(publisher.id, [
-      {
-        url: valid,
-        title: page.title || new URL(valid).hostname,
-        excerpt: page.body.slice(0, 400),
-        published: Date.now(),
-        image: page.image,
-        media: '',
-      },
-    ])
-    item = one<{ id: number }>('select id from readable where url=?', valid)
-    if (!item) throw Error('Could not save this article')
-    run(
-      'update stories set body=?,links=?,extracted=? where id=?',
-      page.body,
-      JSON.stringify(page.links),
-      Date.now(),
-      item.id,
-    )
-    for (const link of page.citations)
-      run(
-        'insert or replace into source_links values(?,?,?,?)',
-        item.id,
-        link.url,
-        link.label,
-        link.kind,
-      )
-  }
-  run('update stories set saved=1 where id=?', item.id)
-  void cacheStory(item.id).catch(() => {})
-  return details(item.id)
 }
 export async function previewFeed(url: string, selector = '', unseenOnly = false) {
   const feed = await fetchFeed(url, selector)

@@ -1,6 +1,5 @@
 import { gallery } from './bluesky.ts'
-import { card, current } from './rank.ts'
-import { activity, opml, maintain, prepareOffline } from './library.ts'
+import { activity, opml, maintain } from './library.ts'
 import { prepareMorning } from './desk.ts'
 import { nextVideo, audioFile } from './media.ts'
 import express from 'express'
@@ -17,6 +16,7 @@ import { historySettings, syncHistory } from './history.ts'
 import { download } from './net.ts'
 import { fileURLToPath } from 'node:url'
 import { syncDashboard, syncHistoryForSource } from './sync-dashboard.ts'
+import { markReaderOptions, markReaderRead } from './reader.ts'
 import { readerPort } from './port.ts'
 
 const port = Number(readerPort)
@@ -92,6 +92,9 @@ app.post('/api/map-labels', async (req, res) => {
   const { mapLabels } = await import('./locations.ts')
   res.json(mapLabels(bounds))
 })
+app.post('/api/reader/mark-read', (req, res) => {
+  res.json(markReaderRead(markReaderOptions.parse(req.body)))
+})
 app.post('/api/tool/:name', async (req, res) => {
   const output = await execute(
     req.params.name,
@@ -153,23 +156,6 @@ app.post('/api/visited', (req, res) => {
     run('update stories set visited=1 where id=? and seen=0 and skipped=0 and ignore_visit=0', id)
   res.json({ ok: true })
 })
-app.post('/api/offline', async (_, res) => {
-  await prepareOffline()
-  res.json({ ok: true })
-})
-app.get('/api/offline', (_, res) => {
-  const saved = new Map(
-    all<{ id: number; text: string; stored: number }>(
-      "select s.id,coalesce(nullif(s.body,''),s.excerpt) text,exists(select 1 from offline_images i where i.story=s.id) stored from readable s where s.saved=1",
-    ).map((r) => [r.id, r]),
-  )
-  res.set('Cache-Control', 'no-store').json(
-    current().items.flatMap((s) => {
-      const r = saved.get(s.id)
-      return r ? [{ ...card(s), text: r.text, image: !!r.stored }] : []
-    }),
-  )
-})
 app.get('/api/export.opml', (_, res) =>
   res.attachment('local-rag.opml').type('application/xml').send(opml()),
 )
@@ -211,14 +197,6 @@ app.get(['/image/:id', '/image/:id/:part', '/icon/:id'], async (req, res) => {
   try {
     const icon = req.path.startsWith('/icon')
     const part = req.params.part
-    const stored =
-      !icon &&
-      !part &&
-      one<{ mime: string; image: Uint8Array }>('select mime,image from offline_images where story=?', id)
-    if (stored) {
-      res.type(stored.mime).send(Buffer.from(stored.image))
-      return
-    }
     let url
     if (icon) {
       const s = source(id)

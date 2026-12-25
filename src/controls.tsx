@@ -4,7 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { tool, type Filter, type Library } from './client.ts'
 
-export const groups = ['News', 'Blogs', 'YouTube', 'Mastodon', 'Bluesky']
+export const groups = ['News', 'Blogs', 'YouTube', 'Mastodon', 'Bluesky'] as const
 export function Theme() {
   const modes = ['system', 'light', 'dark']
   const [mode, set] = useState(localStorage.getItem('theme') || 'system')

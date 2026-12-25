@@ -176,7 +176,7 @@ test('regular feeds and news map default to excluding #shared, with explicit tag
   ingest(3, [post(1, 'Economy report')])
   editTag('story', 1, '#Shared', 'add')
   assert.equal(info().unread, 0)
-  for (const view of ['queue', 'home', 'all', 'discover'] as const)
+  for (const view of ['home', 'all', 'discover'] as const)
     assert.equal((await browse({ view })).stories.length, 0)
   assert.equal(newsMap().stories.length, 0)
   assert.equal((await browse({ tags: ['#shared'] })).stories.length, 1)

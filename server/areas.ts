@@ -177,7 +177,7 @@ export async function suggestAreas() {
   const stories = all<{ geography: string }>(
     `select geography from readable where genre='news'
     and geography<>'null' and skipped=0 and vote>=0 and source in (select value from json_each(?))
-    order by saved desc,vote desc,seen desc,published desc limit 400`,
+    order by vote desc,seen desc,published desc limit 400`,
     JSON.stringify(news.map((s) => s.id)),
   )
   for (const s of stories) {

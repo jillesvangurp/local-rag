@@ -92,9 +92,10 @@ test('Wikidata requires one exact human match and one distinct valid handle per 
   )
 })
 
-test('a clipped article retains the names attached to social profile links', async (t) => {
+test('an extracted article retains the names attached to social profile links', async (t) => {
   process.env.READER_DB = ':memory:'
-  const { clip } = await import('../server/library.ts')
+  const { run, ingest, story } = await import('../server/db.ts')
+  const { ensureBody } = await import('../server/ai.ts')
   const { entity } = await import('../server/desk.ts')
   const html = `<html><title>Books</title><article><p>Read the latest from <a href="${bluesky.url}">Jo Díaz</a> in the forthcoming edition of this novel.</p></article></html>`
   t.mock.method(https, 'get', (_url: URL, _options: object, callback: (response: Readable) => void) => {
@@ -102,6 +103,19 @@ test('a clipped article retains the names attached to social profile links', asy
     queueMicrotask(() => callback(response))
     return new EventEmitter()
   })
-  await clip('https://1.1.1.1/article')
+  run(
+    "insert into sources(id,name,url,site,mode,kind) values(1,'Books','https://1.1.1.1/feed','https://1.1.1.1','auto','RSS')",
+  )
+  ingest(1, [
+    {
+      url: 'https://1.1.1.1/article',
+      title: 'Books',
+      published: Date.now(),
+      image: '',
+      media: '',
+      excerpt: '',
+    },
+  ])
+  await ensureBody(story(1)!)
   assert.deepEqual(entity(name).profiles, [bluesky])
 })

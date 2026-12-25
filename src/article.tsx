@@ -157,7 +157,7 @@ export function ArticleExtras({ item, nav }: { item: Card; nav: Nav }) {
           (!links.length ? <p>No new publications identified.</p> : <Links links={links} nav={nav} />)}
       </details>
       <details>
-        <summary>{note ? 'Your note' : 'Annotate & archive'}</summary>
+        <summary>{note ? 'Your note' : 'Add a note'}</summary>
         <textarea
           aria-label="Personal note"
           value={note}
@@ -165,12 +165,12 @@ export function ArticleExtras({ item, nav }: { item: Card; nav: Nav }) {
             edit(e.target.value)
             ack('')
           }}
-          placeholder="Why is this worth saving?"
+          placeholder="Write a personal note"
         />
         <Task
           run={async () => {
             const updated = await tool<Card>('annotate', { id, note })
-            ack(note ? 'Note saved in archive' : 'Note cleared')
+            ack(note.trim() ? 'Note saved' : 'Note cleared')
             nav.update(updated)
           }}
         >

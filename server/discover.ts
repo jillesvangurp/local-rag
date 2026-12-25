@@ -155,8 +155,7 @@ export function outlinks(o: { id?: number; source?: number; query?: string; lang
         language: s.a.language,
       }
       record.count++
-      record.score +=
-        s.publisher.priority + (s.vote > 0 ? 3 : 0) + hit * 5 + (s.saved ? 2 : 0) + (directMatch ? 6 : 0)
+      record.score += s.publisher.priority + (s.vote > 0 ? 3 : 0) + hit * 5 + (directMatch ? 6 : 0)
       edges.set(name, record)
     }
   }

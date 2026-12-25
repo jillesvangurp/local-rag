@@ -126,7 +126,7 @@ export async function embedBatch(selected = encoder) {
     )
   const batch = all<Story>(
     `select id,title,excerpt,fingerprint from readable where (vector is null or encoder!=?)
- and ((source in (select id from sources where active=1) ) or saved=1) order by published desc limit 24`,
+ and source in (select id from sources where active=1) order by published desc limit 24`,
     selected,
   )
   if (!batch.length) return 0

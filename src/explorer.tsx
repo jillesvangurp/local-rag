@@ -233,13 +233,16 @@ export function StoryExplorer({
   filter,
   go,
   loading,
+  reader = false,
 }: {
   facets: Page['facets']
   filter: Filter
   go: (filter: Filter) => void
   loading: boolean
+  reader?: boolean
 }) {
-  const [open, expand] = useState(localStorage.getItem('explore') !== 'closed')
+  const storageKey = reader ? 'readerExplore' : 'explore'
+  const [open, expand] = useState(localStorage.getItem(storageKey) !== 'closed')
   const [draft, setDraft] = useState<number>()
   const dragging = useRef(false)
   const minimum = draft ?? levels.indexOf(filter.readPriority ?? filter.minReadPriority ?? 'avoid')
@@ -276,7 +279,7 @@ export function StoryExplorer({
       : filter.publishedHours
         ? 'Past ' + periods.find(([hours]) => hours === filter.publishedHours)?.[1]
         : range
-  const reset = () => go({ view: 'all', minPriority: 1 })
+  const reset = () => go(reader ? {} : { view: 'all', minPriority: 1 })
   const counts = facets?.readingDistribution ?? facets?.reading ?? {}
   const peak = Math.max(1, ...Object.values(counts))
   function setMinimum(value: number) {
@@ -290,7 +293,7 @@ export function StoryExplorer({
           aria-expanded={open}
           onClick={() => {
             expand(!open)
-            localStorage.setItem('explore', open ? 'closed' : 'open')
+            localStorage.setItem(storageKey, open ? 'closed' : 'open')
           }}
         >
           <ChartNoAxesColumn /> Explore <ChevronDown />

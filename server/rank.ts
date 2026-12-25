@@ -1,3 +1,4 @@
+import { distinctArticles } from './story-identity.ts'
 import { buckets, readPriority, type Bucket } from './editorial.ts'
 import { gallery } from './bluesky.ts'
 import {
@@ -53,17 +54,7 @@ type Item = Story & {
   muted: boolean
   known: boolean
 }
-export const views = [
-  'home',
-  'all',
-  'quiet',
-  'saved',
-  'history',
-  'discover',
-  'media',
-  'queue',
-  'skipped',
-] as const
+export const views = ['home', 'all', 'quiet', 'history', 'discover', 'media'] as const
 export type Filter = {
   aggregate?: boolean
   publishedHours?: number
@@ -104,13 +95,21 @@ const similarity = (a: number[], b: number[]) =>
   a.length && a.length === b.length ? cosineSimilarity(a, b) : 0
 const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
-  const rows = all<
+  const stored = all<
     Story & { size: number }
   >(`select id,source,url,title,substr(excerpt,1,700) excerpt,feed_summary,published,publication,arrived,image,gallery,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,genre_detail,read_priority,read_confidence,summary,tags,overrides,entities,quality,
  vector,encoder,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
+  const sources = all<Source>('select * from sources')
+  const notes = new Map(
+    all<{ story: number; note: string }>('select story,note from annotations').map((n) => [
+      n.story,
+      n.note,
+    ]),
+  )
+  const { rows, aliases } = distinctArticles(stored, new Map(sources.map((s) => [s.id, s])), notes)
   const stats = evidence(rows)
   const publishers = new Map(
-    all<Source>('select * from sources').map((s) => [
+    sources.map((s) => [
       s.id,
       {
         ...s,
@@ -186,12 +185,6 @@ function library() {
       'select story,duration,position from media_index',
     ).map((m) => [m.story, m]),
   )
-  const notes = new Map(
-    all<{ story: number; note: string }>('select story,note from annotations').map((n) => [
-      n.story,
-      n.note,
-    ]),
-  )
   const counts = new Map<number, number>()
   const read = new Map<number, typeof base>()
   const history = base
@@ -210,13 +203,12 @@ function library() {
   const inferred = new Map<string, number>()
   for (const s of base) {
     const action = labels.get(s.id)
-    if (!s.seen && !s.visited && !s.vote && !s.saved && !action) continue
+    if (!s.seen && !s.visited && !s.vote && !action) continue
     for (const tag of JSON.parse(s.tags))
       inferred.set(
         tag,
         (inferred.get(tag) || 0) +
           s.vote * 3 +
-          Number(s.saved) * 2 +
           (action === 'dissent' || action === 'poor'
             ? 2
             : action === 'less' || action === 'bait'
@@ -287,7 +279,12 @@ function library() {
       known,
     }
   })
-  return { items, topics, publishers, index, prefs, localAreas, articleTags }
+  // The sync cursor tracks physical inserts even when an older row wins.
+  const latestStory = stored.reduce(
+    (latest, s) => (publishers.get(s.source)!.active ? Math.max(latest, s.id) : latest),
+    0,
+  )
+  return { items, topics, publishers, index, prefs, localAreas, articleTags, aliases, latestStory }
 }
 let cache: ReturnType<typeof library> | undefined
 let revision = ''
@@ -320,7 +317,6 @@ export function done(s: Item) {
 export function expired(s: Item) {
   if (
     s.publisher.priority === 5 ||
-    s.saved ||
     (s.publisher.priority === 4 &&
       s.publisher.volume <= 1 &&
       ['Atom', 'RSS', 'Website'].includes(s.publisher.kind))
@@ -344,7 +340,6 @@ export function expired(s: Item) {
 }
 type Post = Pick<Story, 'id' | 'title' | 'published'> & {
   read: boolean
-  saved: boolean
   imageCount: number
 }
 export function card(s: Item, reason = '', group: number[] = [], posts: Post[] = []) {
@@ -378,10 +373,9 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
     published: s.published,
     publication: s.publication,
     arrived: s.arrived,
-    saved: !!s.saved,
     read: isRead(s),
     visited: !!s.visited,
-    skipped: !!s.skipped,
+    unread: !done(s),
     category: s.type,
     coverage: s.coverage,
     author: s.author,
@@ -395,7 +389,7 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
   }
 }
 export function info() {
-  const { items, topics, publishers, localAreas, articleTags } = current()
+  const { items, topics, publishers, localAreas, articleTags, latestStory } = current()
   const active = items.filter((s) => s.publisher.active)
   const unread = active.filter((s) => !done(s) && !expired(s) && !isShared(s))
   return {
@@ -447,9 +441,8 @@ export function info() {
     topics: topics.map((t) => ({ name: t.name, count: unread.filter((s) => match(s, t)).length })),
     quiet: unread.filter((s) => s.publisher.priority === 5).length,
     unread: unread.length,
-    saved: items.filter((i) => i.saved).length,
     total: active.length,
-    latestStory: active.reduce((latest, s) => Math.max(latest, s.id), 0),
+    latestStory,
     embedded: active.filter((s) => s.v.length).length,
     analyzed: active.filter((s) => s.summary).length,
   }
@@ -498,7 +491,9 @@ async function search(query: string, items: Item[]) {
   return scores
 }
 export function details(id: number) {
-  const s = current().items.find((i) => i.id === id)
+  const { items, aliases } = current()
+  const lead = aliases.get(id) ?? id
+  const s = items.find((i) => i.id === lead)
   if (!s) throw Error('Unknown story')
   return card(s)
 }
@@ -537,7 +532,29 @@ function publicationWindows(category?: string) {
       return [1, 3, 6, 12, 24, 48, 96, Infinity]
   }
 }
-function aggregateStories(
+export function explorePredicates(f: Filter, excludeShared = false) {
+  const positive = f.tags?.map(normalize) || []
+  const negative = f.excludeTags?.map(normalize) || []
+  if (!positive.includes(sharedTag) && excludeShared) negative.push(sharedTag)
+  const maxTier = buckets.indexOf(f.minReadPriority ?? 'avoid')
+  const matchesPriority = (s: Item) =>
+    (!f.readPriority || s.readPriority === f.readPriority) && buckets.indexOf(s.readPriority) <= maxTier
+  const { from, until } = f.publicationRange ?? {}
+  const matchesTime = (s: Item) =>
+    (from === undefined || s.published >= from) && (until === undefined || s.published < until)
+  function matchesBase(s: Item) {
+    if ((f.since && s.published < f.since) || (f.before && s.published >= f.before)) return false
+    if (positive.length || negative.length) {
+      const tags: string[] = JSON.parse(s.tags)
+      if (!positive.every((t) => tags.includes(t)) || negative.some((t) => tags.includes(t)))
+        return false
+    }
+    return true
+  }
+  return { matchesBase, matchesTime, matchesPriority }
+}
+
+export function aggregateStories(
   items: Item[],
   filter: Filter,
   now: number,
@@ -599,32 +616,27 @@ export async function browse(f: Filter = {}) {
     .sort((a, b) => (b.seen || b.published) - (a.seen || a.published))
     .slice(0, 20)
   const topic = topics.find((t) => t.name === f.topic) ?? { name: f.topic || '', v: [] }
-  const positive = f.tags?.map(normalize) || []
-  const negative = f.excludeTags?.map(normalize) || []
-  if (!positive.includes(sharedTag) && !f.source && !['saved', 'history', 'skipped'].includes(view))
-    negative.push(sharedTag)
+  const { matchesBase, matchesTime, matchesPriority } = explorePredicates(
+    f,
+    !f.source && view !== 'history',
+  )
   const feed = !f.source && !f.query && ['home', 'discover', 'quiet'].includes(view)
   const mix = feed && !f.oldest && !f.latest
-  const chronological = f.latest || f.source || ['queue', 'all', 'media', 'saved'].includes(view)
-  const recommend = feed && view !== 'quiet' && !f.thread && !f.topic && !positive.length
-  const maxTier = buckets.indexOf(f.minReadPriority ?? 'avoid')
-  const matchesPriority = (s: Item) =>
-    (!f.readPriority || s.readPriority === f.readPriority) && buckets.indexOf(s.readPriority) <= maxTier
-  const { from, until } = f.publicationRange ?? {}
-  const matchesTime = (s: Item) =>
-    (from === undefined || s.published >= from) && (until === undefined || s.published < until)
+  const currentOnly = !f.resume && (f.unread || feed || (view === 'media' && !f.query && !f.source))
+  const chronological = f.latest || f.source || ['all', 'media'].includes(view)
+  const recommend = feed && view !== 'quiet' && !f.thread && !f.topic && !f.tags?.length
   const chart = f.aggregate && !offset && !f.query
   const priorityItems: Item[] | undefined =
     chart && (f.minReadPriority || f.readPriority) ? [] : undefined
   const timelineItems: Item[] | undefined = chart && f.publicationRange ? [] : undefined
   const pool = items.filter((s) => {
     // Filter before grouping, publisher budgets and pagination, including
-    // high-priority publishers and saves. Explicit lookups stay complete.
+    // high-priority publishers. Explicit lookups stay complete.
     if (recommend && s.readPriority === 'avoid') return false
     if (f.thread && s.a.thread !== f.thread) return false
     if (f.language && s.a.language !== f.language) return false
     if (f.annotated && !s.note) return false
-    if ((f.since && s.published < f.since) || (f.before && s.published >= f.before)) return false
+    if (!matchesBase(s)) return false
     if (
       (f.minSeconds && s.duration < f.minSeconds) ||
       (f.maxSeconds && (!s.duration || s.duration > f.maxSeconds))
@@ -635,13 +647,7 @@ export async function browse(f: Filter = {}) {
       if (s.grades[field as keyof Grades] < value) return false
     for (const [field, value] of Object.entries(f.maxScores || {}))
       if (s.grades[field as keyof Grades] > value) return false
-    if (
-      !f.source &&
-      !f.query &&
-      ['home', 'discover'].includes(view) &&
-      s.publisher.priority !== 5 &&
-      !s.saved
-    ) {
+    if (!f.source && !f.query && ['home', 'discover'].includes(view) && s.publisher.priority !== 5) {
       if (s.muted || s.known || s.signal === 'known' || s.published <= s.a.checkpoint) return false
       for (const r of prefs.rules)
         if (
@@ -653,12 +659,7 @@ export async function browse(f: Filter = {}) {
           return false
     }
     if (f.shelf && f.shelf !== s.publisher.shelf) return false
-    if (positive.length || negative.length) {
-      const tags: string[] = JSON.parse(s.tags)
-      if (!positive.every((t) => tags.includes(t)) || negative.some((t) => tags.includes(t)))
-        return false
-    }
-    if (view === 'saved' ? !s.saved : !s.publisher.active) return false
+    if (!s.publisher.active && !(view === 'all' && f.annotated)) return false
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && s.type !== f.category) return false
     if (f.hideRead && isRead(s)) return false
@@ -668,18 +669,8 @@ export async function browse(f: Filter = {}) {
       if (!s.coverage || s.coverage.section === 'local') return false
     } else if (f.section && s.coverage?.section !== f.section) return false
     if (f.area && !s.coverage?.areas.includes(f.area)) return false
-    if (view === 'skipped' && !s.skipped) return false
-    if (view === 'queue' && !f.resume && (done(s) || expired(s))) return false
-    if (
-      !f.query &&
-      !f.resume &&
-      !f.source &&
-      ['home', 'discover', 'quiet', 'media'].includes(view) &&
-      (done(s) || expired(s))
-    )
-      return false
-    if ((f.source && s.source !== f.source) || (f.topic && !match(s, topic)) || (f.unread && done(s)))
-      return false
+    if (currentOnly && (done(s) || expired(s))) return false
+    if ((f.source && s.source !== f.source) || (f.topic && !match(s, topic))) return false
     if (
       (view === 'quiet' && s.publisher.priority !== 5) ||
       (view === 'media' && !s.media) ||
@@ -729,9 +720,7 @@ export async function browse(f: Filter = {}) {
       // Keep it browsable after dated stories, including during date lookup.
       const undated = s.publication === 'pending' || s.publication === 'arrival'
       const rank =
-        undated && !results && view !== 'history' && view !== 'skipped'
-          ? Number.MAX_SAFE_INTEGER
-          : period * 2 + tier
+        undated && !results && view !== 'history' ? Number.MAX_SAFE_INTEGER : period * 2 + tier
       const novelty =
         view !== 'discover' ? 0 : 1 - Math.max(0, ...recent.map((b) => similarity(b.v, s.v)))
       const g = s.grades
@@ -759,7 +748,6 @@ export async function browse(f: Filter = {}) {
       } else
         score += (interest ? 0.55 : 0) + Math.min(0.65, Math.max(-0.65, affinity)) + (level - 3) * 0.32
       if (view === 'history') score = s.seen || s.published
-      else if (view === 'skipped') score = s.skipped
       else if (f.oldest && !f.latest) score = -s.published
       else if (chronological) score = s.published
       if (results) score = results.get(s.id)!
@@ -796,7 +784,6 @@ export async function browse(f: Filter = {}) {
       title: s.title,
       published: s.published,
       read: isRead(s),
-      saved: !!s.saved,
     })
     return false
   })
@@ -806,8 +793,8 @@ export async function browse(f: Filter = {}) {
   const used = new Map<number, number>()
   const leads: typeof ranked = []
   for (const row of ranked) {
-    const { s, posts } = row
-    const capped = limited && !s.saved && s.publisher.priority !== 5 && !posts.some((p) => p.saved)
+    const { s } = row
+    const capped = limited && s.publisher.priority !== 5
     const n = used.get(s.source) || 0
     if (capped && n >= [0, 1, 3, 7, 15][s.publisher.priority]) continue
     // Group near-duplicates across publishers. Keep all protected posts individually accessible.

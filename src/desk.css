@@ -210,18 +210,6 @@
     max-width: 100%;
   }
 }
-.offline {
-  max-width: 760px;
-  margin: 5vh auto;
-  padding: 20px;
-}
-.offline img {
-  max-width: 100%;
-}
-.offline .body {
-  white-space: pre-wrap;
-  font: 19px/1.76 var(--serif);
-}
 .desk button.token.chosen {
   color: var(--paper);
   background: var(--green);

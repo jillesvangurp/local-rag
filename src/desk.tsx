@@ -11,7 +11,8 @@ import {
 } from 'lucide-react'
 import { type Card, type Library, type Filter, tool, age, storyAge } from './client.ts'
 import { SocialProfiles } from './profiles.tsx'
-import { RichText, groups } from './controls.tsx'
+import { RichText } from './controls.tsx'
+import type { ReaderScope, ReaderFilter } from '../server/reader.ts'
 import type * as Desk from '../server/desk.ts'
 import type { healthReport, previewFeed } from '../server/library.ts'
 import type { outlinks, investigate } from '../server/discover.ts'
@@ -24,7 +25,13 @@ export const pages = [
   ['Interests', SlidersHorizontal],
   ['Library report', ChartNoAxesCombined],
 ] as const
-export type Place = { page: string; name?: string; id?: number }
+export type Place = {
+  page: string
+  name?: string
+  id?: number
+  scope?: ReaderScope
+  explore?: ReaderFilter
+}
 export type Nav = {
   open: (id: number) => void
   visit: (p: Place) => void
@@ -561,7 +568,7 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
           </form>
           <h2>Quality filters</h2>
           <p>
-            Applies to For you and Discover → From my sources. Saved items and priority 5 bypass these
+            Applies to For you and Discover → From my sources. Priority 5 sources bypass these
             thresholds.
           </p>
           <form
@@ -616,8 +623,8 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
           ))}
           <h2>What you care about</h2>
           <p>
-            Based on tags from reads, saves and feedback. Firefox visits carry less weight. Adjust any
-            interest or add your own.
+            Based on tags from reads and feedback. Firefox visits carry less weight. Adjust any interest
+            or add your own.
           </p>
           <form
             className="desk-controls"
@@ -679,16 +686,10 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
 }
 function Report({ nav }: { nav: Nav }) {
   const [days, range] = useState(90)
-  const { value, status, reload } = useLoad<ReturnType<typeof healthReport>>('source_health', { days })
+  const { value, status } = useLoad<ReturnType<typeof healthReport>>('source_health', { days })
   const [issue, filter] = useState('attention')
-  const [message, set] = useState('')
-  const [preview, show] = useState<{ count: number; args: object }>()
   const [candidate, found] = useState<Awaited<ReturnType<typeof previewFeed>>>()
-  const [url, input] = useState(() => new URLSearchParams(location.hash.slice(1)).get('clip') || '')
-  const bookmark =
-    "javascript:void(window.open('" +
-    location.origin +
-    "/#clip='+encodeURIComponent(location.href),'_blank','noopener'))"
+  const [url, input] = useState('')
   const rows = (value?.rows || [])
     .filter(
       (r) =>
@@ -708,20 +709,6 @@ function Report({ nav }: { nav: Nav }) {
         <a className="outline" href="/api/export.opml">
           Export OPML
         </a>
-        <a
-          className="token"
-          ref={(el) => {
-            el?.setAttribute('href', bookmark)
-          }}
-          title="Drag to your Firefox bookmarks toolbar"
-        >
-          Save to Local Rag ↗
-        </a>
-      </div>
-      <p className="note">
-        Drag Save to Local Rag to your bookmarks toolbar to capture a page or find its feed.
-      </p>
-      <div className="desk-controls">
         <input
           type="url"
           aria-label="Article or site URL"
@@ -732,15 +719,6 @@ function Report({ nav }: { nav: Nav }) {
             found(undefined)
           }}
         />
-        <Task
-          run={async () => {
-            const s = await tool<Card>('clip', { url })
-            nav.update()
-            nav.open(s.id)
-          }}
-        >
-          Save article
-        </Task>
         <Task run={async () => found(await tool('preview_feed', { url }))}>Find feed</Task>
       </div>
       {candidate && (
@@ -754,64 +732,6 @@ function Report({ nav }: { nav: Nav }) {
           </button>
         </div>
       )}
-      <details>
-        <summary>Clear part of the backlog</summary>
-        <p>Skip older unread items without changing recommendations. Priority 5 and saved items stay.</p>
-        <form
-          className="desk-controls"
-          onChange={() => show(undefined)}
-          onSubmit={async (e) => {
-            e.preventDefault()
-            const d = new FormData(e.currentTarget)
-            const args = {
-              before: Date.now() - Number(d.get('age')) * 86400000,
-              maxPriority: Number(d.get('level')),
-              shelf: d.get('shelf') || undefined,
-            }
-            try {
-              show({ count: (await tool<{ count: number }>('backlog', args)).count, args })
-            } catch (err) {
-              set(String(err))
-            }
-          }}
-        >
-          <label>
-            Older than · days
-            <input name="age" type="number" defaultValue={7} min={0} />
-          </label>
-          <label>
-            Max priority
-            <input name="level" type="number" defaultValue={2} min={1} max={4} />
-          </label>
-          <select name="shelf">
-            <option value="">All groups</option>
-            {groups.map((g) => (
-              <option key={g}>{g}</option>
-            ))}
-          </select>
-          <button className="outline">Preview skips</button>
-        </form>
-        {preview &&
-          (preview.count ? (
-            <Task
-              run={async () => {
-                const { count } = await tool<{ count: number }>('backlog', {
-                  ...preview.args,
-                  apply: true,
-                })
-                set(count + ' items moved to Skipped')
-                show(undefined)
-                reload()
-                nav.update()
-              }}
-            >
-              Skip {preview.count} items
-            </Task>
-          ) : (
-            <p>No items matched</p>
-          ))}
-      </details>
-      {message && <p role="status">{message}</p>}
       <h2>Reading &amp; source health</h2>
       <div className="desk-controls">
         {[7, 30, 90].map((d) => (
@@ -835,8 +755,8 @@ function Report({ nav }: { nav: Nav }) {
             failed feeds
           </p>
           <p className="note">
-            Retained stories during the selected period. Positive signals include saves, likes and reads.
-            An opened link can also be a Firefox match. Active time counts visible reading sessions.
+            Retained stories during the selected period. Positive signals include likes and reads. An
+            opened link can also be a Firefox match. Active time counts visible reading sessions.
           </p>
           {!rows.length && <p>No sources match.</p>}
           {rows.map((r) => (

@@ -169,7 +169,10 @@ export function Research({
       {publisher && (
         <section>
           <h3>Source priority</h3>
-          <button className="source-link" onClick={() => go({ source: publisher.id, view: 'queue' })}>
+          <button
+            className="source-link"
+            onClick={() => go({ source: publisher.id, view: 'all', unread: true })}
+          >
             {publisher.name} <ArrowUpRight />
           </button>
           <Priority source={publisher} change={change} />

@@ -299,7 +299,9 @@ test('social posts group per account and local day before source limits and pagi
   assert.deepEqual(home.stories[1].group, [])
   await execute('feedback', { id: 3, action: 'read' })
   assert.deepEqual(
-    (await browse({ view: 'queue', source: 3, latest: true })).stories[0].posts.map((p) => p.id),
+    (await browse({ view: 'all', unread: true, source: 3, latest: true })).stories[0].posts.map(
+      (p) => p.id,
+    ),
     [2],
   )
   assert.equal(details(4).read, false)

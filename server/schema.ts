@@ -17,7 +17,6 @@ create table if not exists engagement(story integer primary key references stori
 create table if not exists media_index(story integer primary key references stories(id) on delete cascade, duration integer default 0, position integer default 0, updated integer default 0, chapters text default '[]', cues text default '[]', captions text default '[]', error text default '');
 create table if not exists editions(date text, minutes integer, generated integer, data text, primary key(date,minutes));
 create table if not exists source_links(story integer references stories(id) on delete cascade, url text, label text, kind text, primary key(story,url));
-create table if not exists offline_images(story integer primary key references stories(id) on delete cascade, mime text, image blob);
 `
 
 export const learningSchema = `

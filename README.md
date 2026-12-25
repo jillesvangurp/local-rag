@@ -12,7 +12,7 @@ Every news site has its own ideas about what to push my way. Even if I pick all 
 
 One inspiration was Neal Stephenson's [*Fall, or Dodge in Hell*](https://www.nealstephenson.com/fall%2C-or-dodge-in-hell.html), where people hire editors to filter their feeds. My take on that idea is a personal agent that works on my behalf, runs on my machine and adapts as my interests change.
 
-So I set the blog to **Never miss** and the busy news site to **Highlights only**. In **For you** I get every unread post from the blog and one pick at a time from the news site. I can follow a topic, rate stories to influence what comes up next, or open the **Reading queue** to see the newest unread posts first. And if I don't like how the [ranking works](server/rank.ts), I can change it.
+So I set the blog to **Never miss** and the busy news site to **Highlights only**. In **For you** I get every unread post from the blog and one pick at a time from the news site. I can follow a topic, rate stories to influence what comes up next, or open **All stories** to see the newest posts first. And if I don't like how the [ranking works](server/rank.ts), I can change it.
 
 ## Yes, I made this with AI
 
@@ -95,11 +95,11 @@ The reader compares the decision model with RSS categories, URL sections, headli
 
 1. **Add source** accepts a website, RSS or Atom URL, Mastodon profile or handle, Bluesky profile, YouTube channel or playlist. Local Rag tries feed discovery, then extracts links from static HTML. Use the custom selector for unusual layouts. Click **Preview** or press Enter to see up to ten recent articles, with dates and excerpts when available. Changing the address or selector clears the sample. Only **Follow source** adds the subscription. Dynamic pages, logins, paywalls and sites that block feed readers can prevent extraction. You can open the original, play a YouTube embed or listen to a podcast in the reader.
 2. **All source priorities** sets a minimum publisher rating for the current browser. Choose 4 and up to narrow your list or 5 only for the sources you never want to miss. Change a source’s slider from a story, the source page, or Manage sources. Reset restores the estimate.
-3. **Reading queue** shows unread items newest first. Clicking a source or source group opens its unread posts in the same order. Catch up skips its existing backlog, excluding saved stories. Use Start with future posts only when adding a channel you already follow.
+3. Click a source or source group to see its unread posts newest first. On a source page, choose **All posts** to include older and read items. Use Start with future posts only when adding a channel you already follow.
 4. Story lists load automatically as you scroll. **For you** combines freshness, local model scores, topic matches, feedback and source diversity. Near-duplicate reports are grouped. Open **All stories** to explore the archive, newest first. **Discover → New sources** shows articles from publications outside your subscriptions. **From my sources** gives more weight to stories unlike recent reads within your library.
-5. The thumbs affect scores for similar stories. Skip removes one item from the queue without a negative preference. Use Mark unread to restore it. Save keeps an article indefinitely. Track topics by name or turn a search into a topic.
+5. The thumbs affect scores for similar stories. Use **Mark read** or **Mark unread** to change reading status. Track topics by name or turn a search into a topic.
 6. Use your browser’s **Back** and **Forward** buttons to revisit stories, searches and filtered lists. In a story, **Back to…** or Escape returns to your place in the original list, even after several stories.
-7. Press `/` to search, `j` and `k` for the next and previous story, and `s` to toggle a bookmark in the reader. Press `?` for all shortcuts. In a story, `x` skips and advances, `u` marks unread, `l` likes and `o` opens the original.
+7. Press `/` to search, `j` and `k` for the next and previous story, and `?` for all shortcuts. In a story, `u` marks unread, `l` likes and `o` opens the original.
 
 ### Reading and research
 
@@ -114,7 +114,7 @@ The reader compares the decision model with RSS categories, URL sections, headli
 - Choose **Local** for a dedicated regional feed and link it to a followed area in **Manage areas**. Every report goes to **Local** and each linked area, including coverage of national politics. The map keeps the story’s own locations. With **Mixed** and a linked area, a generic section such as `/politik/` alone does not determine the section, but a national headline or model decision can still put a report in **World & politics**.
 - **Suggest areas with AI** looks at news publishers and recurring places in local reports. Select a suggestion, review its aliases and linked sources, then choose **Add area**. Use the pencil to edit those choices or the × to stop following an area. Changing areas also updates older stories.
 - On mixed feeds, world affairs and national politics have their own section even when a story mentions a local place. The decision model checks whether residents of named countries and followed areas are directly affected. Feed labels, URLs, headlines and excerpts also help match places. Linked sources fill gaps when the location is unclear. These hints can be wrong, especially before the model processes a new batch.
-- Multiple social posts from the same account on the same local calendar day share a row. Expand the post count to open individual posts. Reading, saving or skipping one leaves the others alone. Mastodon and Bluesky profiles count separately. For other feeds set to Social posts, the reader uses the author within that feed when available.
+- Multiple social posts from the same account on the same local calendar day share a row. Expand the post count to open individual posts. Reading or rating one leaves the others alone. Mastodon and Bluesky profiles count separately. For other feeds set to Social posts, the reader uses the author within that feed when available.
 - Bluesky posts show a thumbnail in the feed and in expanded groups. Open the post to see all attached images, then click any image to view it full size. Local Rag looks up attachments through Bluesky’s public API during refresh. If the lookup fails, the post is still readable and the next refresh retries it.
 - Local Rag checks feed sections, URLs and headings for explicit labels such as Opinion, Kommentar or Opinie. The decision model reads headlines and short previews from the last seven days, up to 32 unread stories per pass. It chooses a main subject and a reading priority in the same local request. It also checks up to six recent tracked topics that match the tag vocabulary and classifies genre and scope for news publishers. All tracked topics still work in text and vector search. Results are cached by model and prompt version. Switching classifiers revisits recent unread items in the background. Your edits and saved summaries stay in place. Ambiguous headlines can be misclassified. In Manage sources you can assign a dedicated opinion feed the **Opinion** content type.
 - When a news publisher gives no explicit genre, the classifier picks the best of six descriptions. Reports of events and attributed statements go to **News**. A writer arguing their own position goes to **Opinion**. Background stories, practical advice and reviews, gossip, and humor each have their own internal label and appear in **Articles**. The reader retains the winning label and confidence. Source settings and explicit publisher labels take precedence.
@@ -151,7 +151,7 @@ Place lookup and outlines run locally. The map uses [Natural Earth](https://www.
 
 - **Newspaper** opens with recent world and general headlines. **Page 2** features articles, followed by local sections, any remaining **World & politics** headlines, **Technology** and **Other news**. It uses the For you ranking and your minimum priority, keeps publishers’ original headlines and avoids repeating the same story across sections. News covers the last four days and articles the last week. Click a headline to read it, then return to the same selection. Choose **Regenerate** for a fresh issue.
 - **Morning edition** offers 5, 15 and 45 minute selections. The running server prepares them after 05:00 local time. Opening the edition shows the day’s picks. Choose **Write briefing** to generate a briefing or **Rebuild with AI** to refresh the selection and look for contrasting perspectives. A brief counts as one minute. Watch later can include a separate suggestion marked outside the budget. Sections without eligible stories stay hidden.
-- **Developing stories** groups reports using URLs, headline overlap and multilingual embedding similarity. Follow or mute a story, open its timeline, or mark it caught up. **What changed?** compares a sample of recent and earlier reports, links back to them and checks predictions against later coverage. A checkpoint affects recommendations. The chronological queue still contains individual items.
+- **Developing stories** groups reports using URLs, headline overlap and multilingual embedding similarity. Follow or mute a story, open its timeline, or mark it caught up. **What changed?** compares a sample of recent and earlier reports, links back to them and checks predictions against later coverage. A checkpoint affects recommendations. **All stories** still lists the individual reports.
 - **People & topics** connects names found together in your collection. Explore a related name or choose **Track mentions** to follow its coverage in your library. Ask for changes, counterevidence from reading history, coverage gaps or a comparison across languages. Use **Translate to English** on a story for its headline, summary or available text. Generated answers and summaries are in English. Original headlines, names, quotations and transcripts retain their source language. Short posts are hard to identify reliably. Verify quotations, names and figures against the original.
 - **Interests** explains inferred weights and lets you override them. Tune the mix for **Discover → From my sources**, initially 60% familiar, 20% adjacent, 10% challenging and 10% unfamiliar. The mix depends on available evidence. A challenge needs an earlier read and a different publisher with a matching excerpt from each. These comparisons are model judgments. Opening an article does not imply agreement.
 - Use **Feedback** to flag a repeat, poor writing, clickbait or interesting disagreement. **Too much of this** and topic mutes last a week. Set minimum quality scores or maximum hype and promotion globally, per source or per topic. Initial estimates use feed signals. **Assess with AI** evaluates the available text. Headline fidelity measures agreement with the text. It cannot verify the facts.
@@ -168,13 +168,23 @@ Podcast RSS enclosures play through the local server. **Transcribe locally** dow
 
 ### Library maintenance
 
-Run `npm run retag` to update the archive with the selected local decision model. The command processes all readable items missing the current classifier version, including read, skipped and older stories. It reuses identical headlines and previews, keeps saved summaries and reading history, and leaves previously excluded YouTube Shorts alone. Rerun after interruption to resume. Normal refresh only looks at recent unread items.
+Run `npm run retag` to update the archive with the selected local decision model. The command processes all readable items missing the current classifier version, including older stories and those you’ve read. It reuses identical headlines and previews, keeps saved summaries and reading history, and leaves previously excluded YouTube Shorts alone. Rerun after interruption to resume. Normal refresh only looks at recent unread items.
 
-**Library report** shows failures, overlapping feeds, changes in engagement and estimated reading time by source. Time counts while a story is visible. The 7, 30 and 90 day views use retained items, so a new installation has limited history. Preview backlog skips by age, priority and group before applying. Export subscriptions as OPML. Drag **Save to Local Rag** to Firefox's bookmarks toolbar to send a page URL to the local reader for review. Choose Save article or Find feed there.
+**Library report** shows failures, overlapping feeds, changes in engagement and estimated reading time by source. Time counts while a story is visible. The 7, 30 and 90 day views use retained items, so a new installation has limited history. Export subscriptions as OPML or paste a URL into **Find feed** to check for a subscription.
 
-Adding a note saves the story. Search **Saved** by keywords or semantic similarity and filter for notes. **Sync offline copy** caches the app, saved text, notes and available lead images in the current browser. Visit the same local URL while offline. Sync again after edits or removals. Clear site data to erase the browser copy. Streaming media needs a connection.
+Use **Add a note** in a story to write a personal note. In **All stories**, select **With notes** to find annotated articles. The reader keeps the article while the note is attached.
 
 The reader keeps two weeks of editions.
+
+### Rag Reader
+
+Open [Rag Reader](http://127.0.0.1:5317/#reader) in the sidebar for a compact list. **All items** shows every retained story from active subscriptions, newest publication first. It includes read items, older stories, shared links and individual social posts. Your usual filters and priority settings stay in place for the other views.
+
+Click a folder name to read its combined feed, or expand the arrow and pick a subscription. **Explore** filters the list and the subscription tree by publication date, story priority, tags and read status. Counts show matching unread items. Sources with unread items appear in bold. **Reset all** clears the filters and brings back empty subscriptions.
+
+**Mark all as read** in the top bar (Shift+A) covers all matching items in the selected list, including items further down. The toolbar shows the count and list name. Choose **Mark as read** to confirm or press Escape to cancel. Click the envelope on a read item to mark it unread again. Click a headline to read it inline and mark it read. Click again to collapse it. **Open in Local Rag** brings up the full article tools. **Exit Reader** returns to the previous view.
+
+Use `j` and `k` to open the next or previous item, `n` and `p` to scan headlines, and `o` or Enter to expand or collapse one. Press `m` to toggle read status, `s` to toggle the `#starred` tag, and `v` to visit the original. Press `?` for folder shortcuts.
 
 ### Explore All stories
 
@@ -182,7 +192,7 @@ Drag the left handle under **Published** to hide older stories. Leave the right 
 
 Move **Story priority** right to exclude **Low interest**, including sports from high-priority sources. The next step keeps **Read** and **Read first**. The last step keeps only **Read first**. Click a bar to isolate one tier and click again to clear it. The source priority dropdown above Explore filters publishers independently.
 
-**Hide read** hides stories you marked read or visited, including matches from local Firefox history. Skipping alone doesn't mark a story read. **Show read** brings read stories back with muted text and images. **Clear tags** removes only tag filters.
+**Hide read** hides stories you marked read or visited, including matches from local Firefox history. **Show read** brings read stories back with muted text and images. **Clear tags** removes only tag filters.
 
 Querylight counts all matching stories across pages, including individual social posts before grouping. Each chart shows the distribution with the other filters applied. Dimmed bars fall outside the current selection.
 
@@ -231,7 +241,7 @@ Within each window, **Top picks** sorts stories into four groups. The [decision 
 | Skim | Routine or thin updates, promotional material and weakly supported claims. |
 | Low interest | Sports, celebrity gossip, lifestyle filler, sensationalism and stories marked as clickbait. |
 
-For You and Discover → From my sources exclude low-interest stories in every sort order before grouping and applying publisher limits. The newspaper and daily editions use the same exclusions, even for saved stories and priority 5 publishers. These stories remain available in search, explicit tag and topic views, source pages, Saved, Never miss and the chronological queue. No read or skip state changes.
+For You and Discover → From my sources exclude low-interest stories in every sort order before grouping and applying publisher limits. The newspaper and daily editions use the same exclusions, even for priority 5 publishers. These stories remain available in search, explicit tag and topic views, source pages, Never miss and All stories. Their read status stays the same.
 
 Source preference and the latest quality scores apply at ranking time. Changing a publisher’s priority requires no new inference. The `browse` tool returns the reading group as `readPriority` (`lead`, `read`, `skim` or `avoid`) alongside the numeric source `priority`. Filter stories with `minReadPriority` for a minimum, `readPriority` for an exact match, or `hideRead` to omit previously read items.
 
@@ -245,13 +255,13 @@ Source preference and the latest quality scores apply at ranking time. Changing 
 | 4 · High priority | Up to fifteen |
 | 5 · Never miss | No source limit. Never miss lists all unread items |
 
-These limits apply before pagination and refresh as you read. A duplicate grouped under another headline leaves the publisher's slot available for a different story. Saved stories bypass the limits. Search, topic views, channel pages and the chronological queue keep the full eligible list. The minimum-priority control applies across views until you reset it to All source priorities.
+These limits apply before pagination and refresh as you read. A duplicate grouped under another headline leaves the publisher's slot available for a different story. Search, topic views, channel pages and All stories keep the full eligible list. The minimum-priority control applies across views until you reset it to All source priorities.
 
-Automatic estimates range from 1 to 4. They consider the latest 60 items per source, opened links, likes, saves, dislikes, publishing frequency and content type. Firefox visits count as opens, even when you only glanced at a link. A lack of history is weak evidence, especially for social posts read in a timeline. Manage sources shows each estimate’s basis. Manual choices always take precedence.
+Automatic estimates range from 1 to 4. They consider the latest 60 items per source, opened links, likes, dislikes, publishing frequency and content type. Firefox visits count as opens, even when you only glanced at a link. A lack of history is weak evidence, especially for social posts read in a timeline. Manage sources shows each estimate’s basis. Manual choices always take precedence.
 
 Only an explicit choice of 5 protects unread stories from expiry and grouping. Use the MCP tool `edit_source` with `{"id":42,"priority":5}` to set a priority or `{"id":42,"action":"automatic"}` to reset. The `browse` tool accepts `minPriority` from 1 to 5.
 
-To assign a source group via MCP, use `edit_source` with `{"id":42,"shelf":"Blogs"}`. An empty `shelf` restores automatic grouping. For reporting from news publishers, pass `{"view":"queue","shelf":"News","category":"news"}` to `browse`. Omit `category` for all their posts.
+To assign a source group via MCP, use `edit_source` with `{"id":42,"shelf":"Blogs"}`. An empty `shelf` restores automatic grouping. For reporting from news publishers, pass `{"view":"all","unread":true,"shelf":"News","category":"news"}` to `browse`. Omit `category` for all their posts.
 
 ### Bulk import
 
@@ -284,7 +294,7 @@ npm run --silent mcp:config
 
 The stdio bridge uses the same running server and never opens a second library. Regenerate the paths after moving the checkout or changing the Node installation. Use a supported private connection such as [OpenAI Secure MCP Tunnel](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) for ChatGPT where available. Local Rag has no public listener, authentication layer or built-in tunnel.
 
-Try “Show me unread long reads from occasional publishers”, “What other sources cover this story?” or “Follow the blog at this URL and skip its backlog.”
+Try “Show me unread long reads from occasional publishers”, “What other sources cover this story?” or “Follow the blog at this URL and start with future posts only.”
 
 | Tools | Purpose |
 | --- | --- |
@@ -297,7 +307,7 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 | `entity`, `research`, `translate`, `original`, `references`, `scan_links` | Explore connected names, citations, reporting gaps and perspectives. |
 | `profile`, `preferences`, `signal`, `assess` | Inspect and edit interests, thresholds and article feedback. |
 | `media`, `progress`, `worth` | Load chapters or transcripts, resume playback and find highlights. |
-| `source_health`, `backlog`, `clip`, `annotate`, `preview_feed` | Audit sources, preview skips, archive and preview feeds by URL with optional `selector` and `unseenOnly`. |
+| `source_health`, `annotate`, `preview_feed` | Audit sources, add personal notes and preview feeds by URL with optional `selector` and `unseenOnly`. |
 | `library`, `browse` | List sources and topics, filter by class, reading state, `shelf`, `tags` or `excludeTags`, and search. Use offset and limit to page. |
 | `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for AI research. |
 | `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add` or `remove`. |
@@ -308,11 +318,11 @@ The browser uses `POST /api/tool/<name>` with the same JSON arguments. For examp
 
 ```sh
 curl -sS -H 'Content-Type: application/json' \
-  -d '{"view":"queue","category":"video","limit":5}' \
+  -d '{"view":"all","unread":true,"category":"video","limit":5}' \
   http://127.0.0.1:5317/api/tool/browse
 ```
 
-An empty queue returns `{"stories":[],"more":false}`.
+A search without matches returns `{"stories":[],"more":false}`.
 
 Local chat asks you to apply changes before executing them. MCP clients can execute writes directly, so use trusted clients and enable their confirmation controls. Connected assistants may send tool results to their provider. Treat fetched text as untrusted. Firefox controls and raw browser history are outside the model tools. Read flags, including matches, are visible on stories.
 
@@ -321,7 +331,7 @@ Local chat asks you to apply changes before executing them. MCP clients can exec
 - The Node server binds to loopback. Keep it private. Other processes on your computer can reach the API. Feed, article, image and favicon requests run through the server and contact public publishers. Reader text is rendered as plain text. The proxy checks public addresses on each redirect, limits response size and accepts only standard HTTP and HTTPS ports.
 - The scheduler runs while the server is open. It uses conditional requests when available, backs off after failures, and skips unchanged title and feed text. Querylight combines BM25 and vector ranking over titles and feed text. Stored embeddings are reused for related stories, grouping and feedback.
 - Feed refresh, search indexing, automatic morning selections and opening a story leave the generative models idle. Automatic learning can run the analysis model independently when idle. The MCP tool `summarize` selects sentences from the source and translates them into English when needed. It also requests tags, names and a quality score. Model labels and chat responses can be wrong.
-- News, commentary and short articles from fast-moving feeds leave the main queue after four days, social posts after two, and other articles and videos after 90. Level 5 sources, low-volume level 4 publications and saved stories bypass these display cutoffs. The archive keeps ordinary unread items for 90 days from ingestion and read, visited, or skipped items for 30. Ratings extend retention for 180 days from the vote. Unsaved extracted bodies expire at 30 days. A URL record lasts another 90 days after deletion to suppress reimports.
+- News, commentary and short articles from fast-moving feeds leave **For you** after four days, social posts after two, and other articles and videos after 90. Level 5 sources and low-volume level 4 publications bypass these display cutoffs. The archive keeps ordinary unread items for 90 days from ingestion and read or visited items for 30. Ratings extend retention for 180 days from the vote. Extracted text expires after 30 days. Stories with notes and previously bookmarked articles keep their text and are exempt from expiry. A URL record lasts another 90 days after deletion to suppress reimports.
 - SQLite lives in `data/daybook.sqlite` for source installs and `~/.local-rag/daybook.sqlite` for packaged installs. Set `READER_DATA_DIR` to move the library, audio cache and optional helpers together, or `READER_DB` to override just the database path. Model files live in Ollama's store. Chat history stays in the open panel.
 
 ## Build a ZIP to share

@@ -1,8 +1,15 @@
+import type { ReaderScope, markReaderRead } from '../server/reader.ts'
 import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
 import { DiscoverSources } from './discover.tsx'
-import { pushEntry, readEntry, replaceEntry, useReaderScroll, type Destination } from './navigation.ts'
-import { Offline, syncOffline } from './offline.tsx'
+import {
+  readerName,
+  pushEntry,
+  readEntry,
+  replaceEntry,
+  useReaderScroll,
+  type Destination,
+} from './navigation.ts'
 import { SharedLinks } from './shared.tsx'
 import { DeskPage, pages, ExtraFilters, DiscoverMore, type Nav, type Place } from './desk.tsx'
 import { ArticleExtras, Player, clock } from './article.tsx'
@@ -19,22 +26,20 @@ import {
   Newspaper,
   Compass,
   Star,
-  Bookmark,
   History,
   Settings2,
   Settings,
   Check,
-  SkipForward,
   ArrowLeft,
   ArrowUpRight,
   ThumbsUp,
   ThumbsDown,
   RefreshCw,
   Rows3,
+  Rss,
   LayoutList,
   LayoutGrid,
   Activity,
-  Inbox,
   Layers,
   ChevronDown,
   ChevronRight,
@@ -56,6 +61,7 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/source-serif-4'
 import './style.css'
 import './design.css'
+import { ReaderTree, ReaderList, readerKeys, updateReaderCounts, type ReaderPage } from './reader.tsx'
 import { groups, Theme, TagFilter, TagEditor, changeTag } from './controls.tsx'
 import { Research, Tldr } from './research.tsx'
 import {
@@ -64,6 +70,7 @@ import {
   type Library,
   type Page,
   type Article,
+  request,
   tool,
   types,
   newsSections,
@@ -100,11 +107,8 @@ const nav = [
   ['all', 'All stories', Layers],
   ['home', 'For you', Newspaper],
   ['quiet', 'Never miss', Star],
-  ['queue', 'Reading queue', Inbox],
   ['discover', 'Discover', Compass],
-  ['saved', 'Saved', Bookmark],
   ['history', 'History', History],
-  ['skipped', 'Skipped', SkipForward],
 ] as const
 const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard, Headphones]
 const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
@@ -150,12 +154,11 @@ function Byline({ s }: { s: Card }) {
         {storyAge(s)}
       </time>
       {s.visited && <span>· Firefox</span>}
-      {s.skipped && <span>· Skipped</span>}
       {s.read && !s.visited && <Check aria-label="Already read" size={14} />}
     </div>
   )
 }
-const explore = (f: Filter) => f.view === 'all' && !f.query && !f.source
+const explore = (f: Filter) => f.view === 'all' && !f.query && !f.source && !f.shelf
 async function firstPage(filter: Filter) {
   const page = await tool<Page>('browse', explore(filter) ? { ...filter, aggregate: true } : filter)
   if (page.stories.length || filter.view !== 'quiet') return page
@@ -177,14 +180,23 @@ async function firstPage(filter: Filter) {
   return broader.stories.length ? { ...broader, fallback } : page
 }
 
+const streamKey = (place?: Place) =>
+  place?.page === readerName ? JSON.stringify([place.scope, place.explore ?? {}]) : undefined
 function App() {
-  const [offline, disconnected] = useState(false)
   const [entry, setEntry] = useState(readEntry)
   const { filter, place, story } = entry
+  const readerScope = place?.page === readerName ? (place.scope ?? 'all') : undefined
+  const readerMode = readerScope !== undefined
+  const browseFilter = readerMode ? undefined : filter
+  const readerKey = streamKey(place)
+  const selectStream = (scope: ReaderScope) =>
+    visit({ page: readerName, scope, explore: place?.explore })
   useReaderScroll(entry)
   const tail = useRef<HTMLDivElement>(null)
   const [lib, library] = useState<Library>()
-  const [page, show] = useState<Page & { offset: number; fallback?: Filter }>({
+  const [page, show] = useState<
+    Page & { counts?: ReaderPage['counts']; offset: number; fallback?: Filter }
+  >({
     stories: [],
     more: false,
     offset: 0,
@@ -193,6 +205,7 @@ function App() {
   const [latestStory, setLatestStory] = useState<number>()
   const [feedRevision, refreshViews] = useState(0)
   const [loading, busy] = useState(true)
+  const [marking, setMarking] = useState(false)
   const [paging, setPaging] = useState<'idle' | 'loading' | 'error'>('idle')
   const [msg, toast] = useState('')
   const [error, warn] = useState('')
@@ -251,14 +264,16 @@ function App() {
     function restore() {
       const next = readEntry()
       if (!next.place && !next.story) busy(true)
+      if (next.place?.page === readerName && streamKey(next.place) !== readerKey) busy(true)
       display(next)
     }
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
-  }, [])
+  }, [readerKey])
   function navigate(to: Destination, card?: Card) {
     const next = pushEntry(entry, to)
-    if (!next.place && !next.story && next.filter !== filter) busy(true)
+    if (!next.place && !next.story && (next.filter !== filter || readerMode)) busy(true)
+    if (next.place?.page === readerName && streamKey(next.place) !== readerKey) busy(true)
     display(next, card)
     if (next === entry) window.scrollTo(0, 0)
   }
@@ -276,7 +291,6 @@ function App() {
     follow: (url) => popup('follow', url),
   }
   function go(f: Filter) {
-    if (f.view === 'queue' && !f.oldest) f = { ...f, latest: true }
     const minimum = f.minPriority ?? filter.minPriority ?? 1
     localStorage.setItem('minimum', String(minimum))
     navigate({ filter: { ...f, minPriority: minimum } })
@@ -294,11 +308,13 @@ function App() {
     toggle(false)
   }
   useEffect(() => {
-    if (offline) return
     let active = true
     busy(true)
     setPaging('idle')
-    Promise.all([tool<Library>('library', { limit: 5000 }), firstPage(filter)])
+    const first = browseFilter
+      ? firstPage(browseFilter)
+      : tool<ReaderPage>('reader_stream', { scope: readerScope, filter: place?.explore })
+    Promise.all([tool<Library>('library', { limit: 5000 }), first])
       .then(([l, p]) => {
         if (active) {
           library(l)
@@ -309,8 +325,7 @@ function App() {
       .catch((e) => {
         if (active) {
           show({ stories: [], more: false, offset: 0 })
-          if (e instanceof TypeError && !lib) disconnected(true)
-          else warn(e.message)
+          warn(e.message)
         }
       })
       .finally(() => {
@@ -319,17 +334,36 @@ function App() {
     return () => {
       active = false
     }
-  }, [filter, revision, offline])
+  }, [browseFilter, readerKey, revision])
   const pagingFailed = paging === 'error'
   useEffect(() => {
-    if (place || story || loading || pagingFailed || !page.more || !tail.current) return
+    if (
+      (place && !readerMode) ||
+      story ||
+      loading ||
+      marking ||
+      pagingFailed ||
+      !page.more ||
+      !tail.current
+    )
+      return
     let active = true
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!active || !entry.isIntersecting) return
         observer.disconnect()
         setPaging('loading')
-        tool<Page>('browse', { ...(page.fallback ?? filter), offset: page.offset })
+        const last = page.stories.at(-1)
+        const load =
+          readerMode && last
+            ? tool<ReaderPage>('reader_stream', {
+                scope: readerScope,
+                filter: page.counts?.filter,
+                through: page.counts?.through,
+                before: { published: last.published, id: last.id },
+              })
+            : tool<Page>('browse', { ...(page.fallback ?? filter), offset: page.offset })
+        load
           .then((next) => {
             if (!active) return
             show((old) => {
@@ -355,7 +389,18 @@ function App() {
       active = false
       observer.disconnect()
     }
-  }, [filter, revision, place, story, loading, pagingFailed, page.more, page.offset, page.fallback])
+  }, [
+    filter,
+    revision,
+    place,
+    story,
+    loading,
+    marking,
+    pagingFailed,
+    page.more,
+    page.offset,
+    page.fallback,
+  ])
   useEffect(() => {
     document.addEventListener('daybook-history', update)
     function keyboard(e: KeyboardEvent) {
@@ -380,23 +425,12 @@ function App() {
         searchRef.current?.focus()
       }
       if (e.key === '?') popup('keys')
-      if (place || offline) return
-      if (current && e.key === 'x') {
-        const next = sequence[index + 1]
-        const version = navigationVersion.current
-        void act(current, 'skip', true).then(() => {
-          if (navigationVersion.current !== version) return
-          if (next) void open(next.id)
-          else back()
-        })
-        return
-      }
+      if (place) return
       if (current && e.key === 'u') void act(current, 'unread')
       if (current && e.key === 'l') void act(current, 'like', true)
       if (current && e.key === 'o') window.open(current.url, '_blank', 'noopener,noreferrer')
       if (e.key === 'j' && sequence[index + 1]) open(sequence[index + 1].id)
       if (e.key === 'k' && index > 0) open(sequence[index - 1].id)
-      if (e.key === 's' && current) void act(current, current.saved ? 'unsave' : 'save')
     }
     window.addEventListener('keydown', keyboard)
     return () => {
@@ -409,7 +443,7 @@ function App() {
     return () => clearTimeout(t)
   }, [msg])
   useEffect(() => {
-    if (!story || offline) return
+    if (!story) return
     let active = true
     tool<Article>('article', { id: story })
       .then((a) => {
@@ -426,7 +460,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [story, offline])
+  }, [story])
   async function change(name: string, args: object) {
     try {
       warn('')
@@ -434,7 +468,8 @@ function App() {
       if (dialog !== 'sources') modal('')
       if (name === 'follow') {
         toast('Following ' + res.name + ' · ' + res.added + ' stories')
-        go({ view: 'home' })
+        if (readerMode) selectStream('all')
+        else go({ view: 'home' })
       } else toast('Library updated')
       if (name === 'topic' && filter.topic) go({ view: 'home' })
       if (paper && name === 'edit_source' && ('newsSection' in args || 'shelf' in args)) issue.reload()
@@ -442,6 +477,48 @@ function App() {
     } catch (e) {
       warn((e as Error).message)
     }
+  }
+  async function markAll(pending: Promise<void>[]) {
+    if (!readerScope || !page.counts || marking) return
+    const version = navigationVersion.current
+    setMarking(true)
+    warn('')
+    try {
+      await Promise.all(pending)
+      const result = await request<ReturnType<typeof markReaderRead>>('reader/mark-read', {
+        scope: readerScope,
+        through: page.counts.through,
+        filter: page.counts.filter,
+      })
+      if (version !== navigationVersion.current) {
+        update()
+        return
+      }
+      const ids = new Set(result.marked)
+      show((p) => ({
+        ...p,
+        counts: result.counts,
+        facets: result.facets,
+        stories: p.stories.map((s) => (ids.has(s.id) ? { ...s, read: true, unread: false } : s)),
+      }))
+      toast(`Marked ${ids.size.toLocaleString()} ${ids.size === 1 ? 'item' : 'items'} as read`)
+    } catch (e) {
+      warn((e as Error).message)
+    } finally {
+      setMarking(false)
+    }
+  }
+  function updateCard(id: number, patch: Partial<Card>) {
+    show((p) => {
+      const previous = p.stories.find((s) => s.id === id)
+      if (!previous) return p
+      const next = { ...previous, ...patch, group: previous.group, posts: previous.posts }
+      return {
+        ...p,
+        counts: updateReaderCounts(p.counts, previous, next),
+        stories: p.stories.map((s) => (s.id === id ? next : s)),
+      }
+    })
   }
   async function act(s: Card, action: string, stay = false) {
     const version = navigationVersion.current
@@ -465,14 +542,8 @@ function App() {
               other: value.other.map(refreshCard),
             },
         )
-      show((p) => ({ ...p, stories: p.stories.map(refreshCard) }))
-      if (
-        action === 'skip' ||
-        action === 'dislike' ||
-        action === 'unread' ||
-        (action === 'read' && !stay) ||
-        (action === 'unsave' && filter.view === 'saved')
-      ) {
+      updateCard(s.id, fresh)
+      if (action === 'dislike' || action === 'unread' || (action === 'read' && !stay)) {
         if (!stay && story === s.id && version === navigationVersion.current) back()
         else update()
       } else {
@@ -486,9 +557,6 @@ function App() {
               dislike: 'Less like this',
               read: 'Marked read',
               unread: 'Marked unread',
-              save: 'Saved for later',
-              unsave: 'Removed from saved',
-              skip: 'Moved to Skipped',
               neutral: 'Preference removed',
             } as Record<string, string>
           )[action],
@@ -525,28 +593,12 @@ function App() {
     return (
       <div className="actions">
         <button
-          title={s.saved ? 'Remove bookmark' : 'Save for later'}
-          className={'icon ' + (s.saved ? 'on' : '')}
-          onClick={() => act(s, s.saved ? 'unsave' : 'save')}
-        >
-          <Bookmark fill={s.saved ? 'currentColor' : 'none'} />
-        </button>
-        <button
-          title={s.read || s.skipped ? 'Mark unread' : 'Mark read'}
+          title={s.unread ? 'Mark read' : 'Mark unread'}
           className="icon"
-          onClick={() => act(s, s.read || s.skipped ? 'unread' : 'read')}
+          onClick={() => act(s, s.unread ? 'read' : 'unread')}
         >
           <CheckCheck />
         </button>
-        {!s.skipped && (
-          <button
-            title="Skip without affecting recommendations"
-            className="icon"
-            onClick={() => act(s, 'skip')}
-          >
-            <SkipForward />
-          </button>
-        )}
         <i />
         <button
           title="More like this"
@@ -668,15 +720,8 @@ function App() {
     )
   }
   function leftNav() {
-    return (
-      <aside className={'sidebar ' + (side ? 'visible' : '')}>
-        <div className="brand-row">
-          <button className="brand" onClick={() => go({ view: 'home' })}>
-            <img alt="" src="/mark.svg" />
-            Local Rag
-          </button>
-          <Theme />
-        </div>
+    function standardNav() {
+      return (
         <nav>
           {nav.map(([key, label, Icon]) => (
             <button
@@ -698,9 +743,11 @@ function App() {
               <Icon />
               {label}
               {key === 'quiet' && !!lib?.quiet && <small>{lib.quiet}</small>}
-              {key === 'saved' && !!lib?.saved && <small>{lib.saved}</small>}
             </button>
           ))}
+          <button onClick={() => selectStream('all')}>
+            <Rss /> {readerName}
+          </button>
           <div className="section">Explore</div>
           <button className={shared ? 'active' : ''} onClick={() => visit({ page: 'Shared links' })}>
             <Link2 />
@@ -819,7 +866,8 @@ function App() {
                     onClick={() =>
                       go({
                         shelf: group,
-                        view: 'queue',
+                        view: 'all',
+                        unread: true,
                         category: group === 'News' ? 'news' : undefined,
                       })
                     }
@@ -843,7 +891,7 @@ function App() {
                     <button
                       key={s.id}
                       className={selected?.id === s.id ? 'active' : ''}
-                      onClick={() => go({ source: s.id, view: 'queue' })}
+                      onClick={() => go({ source: s.id, view: 'all', unread: true })}
                       title={s.name}
                     >
                       <Logo id={s.id} name={s.name} kind={s.kind} />
@@ -859,6 +907,34 @@ function App() {
             Add source
           </button>
         </nav>
+      )
+    }
+    return (
+      <aside className={'sidebar ' + (side ? 'visible' : '')}>
+        <div className="brand-row">
+          <button className="brand" onClick={() => go({ view: 'home' })}>
+            <img alt="" src="/mark.svg" />
+            Local Rag
+          </button>
+          <Theme />
+        </div>
+        {readerMode && !story ? (
+          <ReaderTree
+            sources={lib?.sources ?? []}
+            counts={page.counts}
+            scope={readerScope}
+            select={selectStream}
+            enabled={!chat && !dialog}
+            exit={() => {
+              if (entry.readerDepth && entry.readerDepth < history.length) history.go(-entry.readerDepth)
+              else navigate({ filter })
+            }}
+            manage={() => popup('sources')}
+            add={() => popup('follow')}
+          />
+        ) : (
+          standardNav()
+        )}
         <button className="settings" onClick={() => popup('settings')}>
           <Settings />
           Settings
@@ -867,6 +943,23 @@ function App() {
       </aside>
     )
   }
+  const feedTail = page.more && (
+    <div ref={tail} className="feed-tail" role="status">
+      {paging === 'loading' && (
+        <>
+          <LoaderCircle className="spin" /> Loading stories…
+        </>
+      )}
+      {pagingFailed && (
+        <>
+          Couldn’t load stories.
+          <button className="outline" onClick={() => setPaging('idle')}>
+            Retry
+          </button>
+        </>
+      )}
+    </div>
+  )
   function content() {
     if (current)
       return (
@@ -1007,7 +1100,7 @@ function App() {
           {!error && <LoaderCircle className="spin" />}
         </div>
       )
-    if (mapping) return null
+    if (mapping || readerMode) return null
     if (place?.page === 'Sync dashboard')
       return (
         <Suspense fallback={<LoaderCircle className="spin" />}>
@@ -1065,8 +1158,7 @@ function App() {
       )
     const neverMiss = filter.view === 'quiet'
     const needsSources = neverMiss && !lib?.sources.some((s) => s.priority === 5)
-    const chronological =
-      !!filter.source || ['queue', 'all', 'saved', 'media'].includes(filter.view || '')
+    const chronological = !!filter.source || ['all', 'media'].includes(filter.view || '')
     const order = filter.oldest ? 'oldest' : filter.latest || chronological ? 'latest' : 'rank'
     return (
       <>
@@ -1082,18 +1174,6 @@ function App() {
                 Untrack
               </button>
             )}
-            {selected && (
-              <button
-                className="outline"
-                onClick={() => {
-                  if (confirm('Skip all unread stories from ' + selected.name + '?'))
-                    void change('edit_source', { id: selected.id, action: 'catch_up' })
-                }}
-              >
-                <CheckCheck />
-                Catch up
-              </button>
-            )}
             {filter.query && (
               <button
                 className="outline"
@@ -1103,23 +1183,6 @@ function App() {
                 Track topic
               </button>
             )}
-          </div>
-        )}
-        {filter.view === 'saved' && (
-          <div className="desk-controls">
-            <button
-              className="outline"
-              onClick={async () => {
-                try {
-                  toast('Saved for offline reading · ' + (await syncOffline()) + ' articles')
-                } catch (e) {
-                  warn(String(e))
-                }
-              }}
-            >
-              Sync offline copy
-            </button>
-            <small>Stores saved text, notes and available images in this browser.</small>
           </div>
         )}
         {selected && <DiscoverMore nav={navigation} source={selected.id} />}
@@ -1135,13 +1198,13 @@ function App() {
         {selected && (
           <div className="inline wrap sourcefilter">
             <button
-              className={filter.view === 'queue' ? 'tag' : ''}
-              onClick={() => go({ view: 'queue', source: selected.id })}
+              className={filter.unread ? 'tag' : ''}
+              onClick={() => go({ view: 'all', unread: true, source: selected.id })}
             >
-              Up next
+              Unread
             </button>
             <button
-              className={filter.view === 'all' ? 'tag' : ''}
+              className={!filter.unread ? 'tag' : ''}
               onClick={() => go({ view: 'all', source: selected.id })}
             >
               All posts
@@ -1221,7 +1284,7 @@ function App() {
                 </select>
               </label>
             )}
-            {!['history', 'skipped'].includes(filter.view || '') && !filter.query && (
+            {filter.view !== 'history' && !filter.query && (
               <label>
                 <span>
                   {order === 'latest' ? 'Newest' : order === 'oldest' ? 'Oldest' : 'Top picks'}
@@ -1385,35 +1448,17 @@ function App() {
                 row
               )
             })}
-            {page.more && (
-              <div ref={tail} className="feed-tail" role="status">
-                {paging === 'loading' && (
-                  <>
-                    <LoaderCircle className="spin" /> Loading stories…
-                  </>
-                )}
-                {pagingFailed && (
-                  <>
-                    Couldn’t load stories.
-                    <button className="outline" onClick={() => setPaging('idle')}>
-                      Retry
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
+            {feedTail}
           </div>
         )}
       </>
     )
   }
-  if (offline)
-    return <Offline story={story} open={(id) => navigate({ filter, place, story: id })} back={back} />
   return (
     <>
       {side && <div className="scrim" onClick={() => toggle(false)} />}
       {leftNav()}
-      <main>
+      <main className={readerMode && !story ? 'classic-mode' : ''}>
         <div className="top">
           <button className="mobile icon" title="Menu" onClick={() => toggle(true)}>
             <Menu />
@@ -1497,6 +1542,35 @@ function App() {
               </Suspense>
             </div>
           )}
+          {readerMode && (
+            <div hidden={!!story}>
+              <StoryExplorer
+                reader
+                facets={page.facets}
+                filter={place?.explore ?? {}}
+                loading={loading}
+                go={(explore) => visit({ page: readerName, scope: readerScope, explore })}
+              />
+              <ReaderList
+                key={readerKey}
+                scope={readerScope}
+                sources={lib?.sources ?? []}
+                counts={page.counts}
+                stories={page.stories}
+                loading={loading}
+                enabled={!story && !dialog && !chat && !side}
+                open={open}
+                select={selectStream}
+                change={updateCard}
+                refreshCharts={({ counts, facets }) => show((p) => ({ ...p, counts, facets }))}
+                markAll={markAll}
+                marking={marking}
+                warn={warn}
+                help={() => popup('keys')}
+              />
+              {!loading && feedTail}
+            </div>
+          )}
           {content()}
         </div>
       </main>
@@ -1528,17 +1602,19 @@ function App() {
         >
           {dialog === 'keys' && (
             <div className="desk">
-              {Object.entries({
-                '/': 'Search',
-                'j / k': 'Next / previous story',
-                x: 'Skip and advance',
-                s: 'Save or unsave',
-                u: 'Mark unread',
-                l: 'More like this',
-                o: 'Open original',
-                Escape: 'Go back',
-                '?': 'Show shortcuts',
-              }).map(([k, label]) => (
+              {Object.entries(
+                readerMode && !story
+                  ? readerKeys
+                  : {
+                      '/': 'Search',
+                      'j / k': 'Next / previous story',
+                      u: 'Mark unread',
+                      l: 'More like this',
+                      o: 'Open original',
+                      Escape: 'Go back',
+                      '?': 'Show shortcuts',
+                    },
+              ).map(([k, label]) => (
                 <p key={k}>
                   <kbd>{k}</kbd> · {label}
                 </p>

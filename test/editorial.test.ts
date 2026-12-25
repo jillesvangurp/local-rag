@@ -109,7 +109,7 @@ test('the archive includes read, skipped and inactive stories, reuses identical 
   assert.equal(story(1)!.read_priority, '')
 })
 
-test('newsworthiness sorts ahead of freshness and source limits, while the queue stays chronological', async (t) => {
+test('newsworthiness sorts ahead of freshness and source limits, while All stories stays chronological', async (t) => {
   ingest(2, [
     entry('Routine release', 1),
     entry('Helpful analysis', 2),
@@ -135,7 +135,7 @@ test('newsworthiness sorts ahead of freshness and source limits, while the queue
     ['lead', 'read', 'skim'],
   )
   assert.deepEqual(
-    (await browse({ view: 'queue', latest: true })).stories.map((s) => s.id),
+    (await browse({ view: 'all', unread: true, latest: true })).stories.map((s) => s.id),
     [1, 2, 3],
   )
   run(`insert into signals values(3,'poor',?)`, Date.now())
@@ -166,7 +166,7 @@ test('recent news wins publisher slots before older leads, with editorial order 
   assert.deepEqual(ids(await browse()), picks)
   assert.deepEqual(ids(await browse({ ...news, offset: 2, limit: 2 })), picks.slice(2, 4))
   assert.deepEqual(ids(await browse({ ...news, latest: true })), [1, 5, 2, 4, 3])
-  assert.deepEqual(ids(await browse({ ...news, view: 'queue' })), [1, 5, 2, 4, 6, 3])
+  assert.deepEqual(ids(await browse({ ...news, view: 'all', unread: true })), [1, 5, 2, 4, 6, 3])
 })
 
 test('a fresh skim cannot displace a developing lead, but old leads yield to new reporting', async () => {
@@ -258,7 +258,7 @@ test('story thresholds filter even top sources before grouping, counting and pag
   assert.equal((await browse({ ...filter, minReadPriority: 'skim', hideRead: false })).facets?.total, 3)
 })
 
-test('exclusions beat saves, source priority and model leads even in cached editions', async () => {
+test('exclusions beat source priority and model leads even in cached editions', async () => {
   ingest(1, [
     entry('Government publishes budget', 1),
     entry('Match results', 2),
@@ -271,7 +271,7 @@ test('exclusions beat saves, source priority and model leads even in cached edit
     entry('Fresh allegations', 9),
     entry('A private matter', 10),
   ])
-  run("update stories set read_priority='lead', read_confidence=.95,saved=1")
+  run("update stories set read_priority='lead', read_confidence=.95")
   const before = await edition(15)
   assert.ok(before.stories.some((row) => row.id === 2))
   run(`update stories set tags='["sports"]' where id=2`)
@@ -298,7 +298,7 @@ test('exclusions beat saves, source priority and model leads even in cached edit
     [1],
   )
   assert.equal((await browse({ view: 'quiet' })).stories.length, 10)
-  assert.equal((await browse({ view: 'saved' })).stories.length, 10)
+  assert.equal((await browse({ view: 'all' })).stories.length, 10)
   assert.equal((await browse({ source: 1 })).stories.length, 10)
   assert.equal((await browse({ tags: ['sports'] })).stories[0].id, 2)
 })

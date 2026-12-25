@@ -1,6 +1,6 @@
-import { buckets } from './editorial.ts'
 import { areas, areaEdit, editArea, suggestAreas } from './areas.ts'
 import { newsSections, sourceSections } from './genre.ts'
+import { exploreOptions, readerOptions, readerStream } from './reader.ts'
 import { newspaper } from './newspaper.ts'
 import { sharedLinks, setSharedLimit } from './shared.ts'
 import { assess, fields, signals, feedback, mixSchema } from './editor.ts'
@@ -17,7 +17,7 @@ import {
   translate,
 } from './desk.ts'
 import { outlinks, scan, original, investigate } from './discover.ts'
-import { annotate, clearBacklog, clip, healthReport, cacheStory, previewFeed } from './library.ts'
+import { annotate, healthReport, previewFeed } from './library.ts'
 import { inspectMedia, progress, worth } from './media.ts'
 import { findProfiles } from './profiles.ts'
 import { insight, parts } from './insights.ts'
@@ -25,8 +25,8 @@ import { editTag, shelves } from './tags.ts'
 import { refreshAll } from './refresh.ts'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { browse, categories, details, info, related, suggestions, views } from './rank.ts'
-import { run, source, sources, story, follow, refresh, catchUp, setIntervalMinutes } from './db.ts'
+import { browse, categories, current, details, info, related, suggestions, views } from './rank.ts'
+import { run, source, sources, story, follow, refresh, setIntervalMinutes } from './db.ts'
 import { domain } from './links.ts'
 import { chatModel } from './models.ts'
 import { ask, ensureBody, summarize, health } from './ai.ts'
@@ -51,13 +51,7 @@ const targetLanguage = z.literal('English').default('English')
 const period = z.number().int().nonnegative()
 const filter = z.object({
   aggregate: z.boolean().optional(),
-  publishedHours: id.max(2160).optional(),
-  publicationRange: z.object({ from: period.optional(), until: period.optional() }).optional(),
-  readPriority: z.enum(buckets).optional(),
-  minReadPriority: z.enum(buckets).optional(),
-  hideRead: z.boolean().optional(),
-  since: period.optional(),
-  before: period.optional(),
+  ...exploreOptions.shape,
   thread: id.optional(),
   language: language.optional(),
   minSeconds: period.optional(),
@@ -68,8 +62,6 @@ const filter = z.object({
   maxScores: scores.optional(),
   view: z.enum(views).optional(),
   shelf: z.enum(shelves).optional(),
-  tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
-  excludeTags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
   minPriority: priority.optional(),
   query: z.string().trim().max(250).optional(),
   topic: name.optional(),
@@ -310,32 +302,10 @@ export const tools: Record<string, Tool> = {
       }
     },
   ),
-  backlog: tool(
-    'Preview or apply selective backlog skipping. before is Unix milliseconds. Saved and priority five items are protected.',
-    z.object({
-      before: period,
-      maxPriority: id.max(4),
-      source: id.optional(),
-      shelf: z.enum(shelves).optional(),
-      apply: z.boolean().optional(),
-    }),
-    clearBacklog,
-    true,
-  ),
   annotate: tool(
-    'Save an article to the archive with a personal note. Empty note clears annotation.',
+    'Add a personal note to an article. Empty note clears annotation.',
     z.object({ id, note: z.string().max(10000) }),
-    (a) => {
-      const item = annotate(a.id, a.note)
-      void cacheStory(a.id).catch(() => {})
-      return item
-    },
-    true,
-  ),
-  clip: tool(
-    'Save a public article URL to the personal archive.',
-    z.object({ url: z.string().max(2048) }),
-    (a) => clip(a.url),
+    (a) => annotate(a.id, a.note),
     true,
   ),
   preview_feed: tool(
@@ -372,8 +342,13 @@ export const tools: Record<string, Tool> = {
       }
     },
   ),
+  reader_stream: tool(
+    'List all retained items from active subscriptions newest first, including read items, shared links and individual social posts. Scope is all, starred, a shelf, or a source ID. Page with the last published timestamp and ID.',
+    readerOptions,
+    readerStream,
+  ),
   browse: tool(
-    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. Use section world for world and politics, technology, local or other, or area for a followed place. minPriority filters sources. minReadPriority filters stories from avoid through skim, read and lead. readPriority selects one exact tier. hideRead hides read and visited stories, unread also hides skipped ones. Home and discover omit avoid from recommendations. The discover view ranks existing subscriptions. Use discover_sources and preview_feed for new publications. home ranks unread, quiet lists all priority 5 items, queue shows unread stories newest first, all includes seen and skipped.',
+    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. Use section world for world and politics, technology, local or other, or area for a followed place. minPriority filters sources. minReadPriority filters stories from avoid through skim, read and lead. readPriority selects one exact tier. hideRead hides read and visited stories. unread selects current unread items. Home and discover omit avoid from recommendations. The discover view ranks existing subscriptions. Use discover_sources and preview_feed for new publications. home ranks unread, quiet lists all priority 5 items, all lists stories newest first including read items.',
     filter,
     browse,
   ),
@@ -382,6 +357,7 @@ export const tools: Record<string, Tool> = {
     z.object({ id, preview: z.boolean().optional() }),
     async ({ id, preview }) => {
       if (preview) return details(id)
+      id = current().aliases.get(id) ?? id
       const s = requireStory(id)
       await ensureBody(s)
       const fresh = requireStory(id)
@@ -435,7 +411,7 @@ export const tools: Record<string, Tool> = {
         : suggestions(),
   ),
   follow: tool(
-    'Subscribe to a public website, feed, Mastodon or Bluesky profile or YouTube channel. Optional CSS selector for article links. fresh skips the initial backlog.',
+    'Subscribe to a public website, feed, Mastodon or Bluesky profile or YouTube channel. Optional CSS selector for article links. fresh starts with future posts only.',
     z.object({
       url: z.string().trim().min(1).max(2048),
       priority: priority.optional(),
@@ -449,7 +425,7 @@ export const tools: Record<string, Tool> = {
     true,
   ),
   edit_source: tool(
-    'Rename, change priority, class, news section or polling interval (intervalMinutes, 0 for automatic), skip the backlog (catch_up), or unfollow a source. Saved articles remain.',
+    'Rename, change priority, class, news section or polling interval (intervalMinutes, 0 for automatic), or unfollow a source.',
     z.object({
       id,
       priority: priority.optional(),
@@ -458,7 +434,7 @@ export const tools: Record<string, Tool> = {
       newsSection: newsSection.optional(),
       name: name.optional(),
       shelf: z.enum([...shelves, '']).optional(),
-      action: z.enum(['catch_up', 'unfollow', 'automatic']).optional(),
+      action: z.enum(['unfollow', 'automatic']).optional(),
     }),
     (a) => {
       const s = source(a.id)
@@ -474,7 +450,7 @@ export const tools: Record<string, Tool> = {
         a.id,
       )
       if (a.intervalMinutes !== undefined) setIntervalMinutes(a.id, a.intervalMinutes)
-      return { id: a.id, skipped: a.action === 'catch_up' ? catchUp(a.id) : 0 }
+      return { id: a.id }
     },
     true,
   ),
@@ -493,32 +469,35 @@ export const tools: Record<string, Tool> = {
     true,
   ),
   feedback: tool(
-    'Update reading state. Skip without training, save for later, or teach preferences using like or dislike.',
+    'Mark a story read or unread, or teach preferences using like or dislike.',
     z.object({
       id,
-      action: z.enum(['read', 'unread', 'skip', 'save', 'unsave', 'like', 'dislike', 'neutral']),
+      action: z.enum(['read', 'unread', 'like', 'dislike', 'neutral']),
     }),
     ({ id, action }) => {
+      const { aliases } = current()
+      id = aliases.get(id) ?? id
       requireStory(id)
       const now = Date.now()
+      const ids = [id]
+      for (const [alias, lead] of aliases) if (lead === id) ids.push(alias)
+      const group = JSON.stringify(ids)
       if (action === 'read' || action === 'unread')
         run(
-          'update stories set seen=?,visited=0,skipped=0,ignore_visit=1 where id=?',
+          'update stories set seen=?,visited=0,skipped=0,ignore_visit=1 where id in (select value from json_each(?))',
           action === 'read' ? now : 0,
-          id,
+          group,
         )
-      else if (action === 'skip')
-        run('update stories set skipped=?,visited=0,seen=0 where id=?', now, id)
-      else if (action === 'save' || action === 'unsave')
-        run('update stories set saved=? where id=?', Number(action === 'save'), id)
       else
         run(
-          'update stories set vote=?,voted=? where id=?',
-          action === 'like' ? 1 : action === 'dislike' ? -1 : 0,
-          action === 'neutral' ? 0 : now,
+          `update stories set vote=case when id=? then ? else 0 end,
+           voted=case when id=? then ? else 0 end where id in (select value from json_each(?))`,
           id,
+          action === 'like' ? 1 : action === 'dislike' ? -1 : 0,
+          id,
+          action === 'neutral' ? 0 : now,
+          group,
         )
-      if (action === 'save') void cacheStory(id).catch(() => {})
       return details(id)
     },
     true,
@@ -545,7 +524,7 @@ export function mcp(invoke = execute) {
         inputSchema: t.schema,
         annotations: {
           readOnlyHint: !t.write,
-          destructiveHint: ['edit_source', 'topic', 'area', 'backlog'].includes(name),
+          destructiveHint: ['edit_source', 'topic', 'area'].includes(name),
           openWorldHint: [
             'refresh',
             'follow',
@@ -557,7 +536,6 @@ export function mcp(invoke = execute) {
             'media',
             'worth',
             'original',
-            'clip',
             'scan_links',
             'assess',
             'translate',
@@ -609,7 +587,7 @@ const chatBrowse = z.object({
 const browseInstructions =
   'Extract the subject of the latest request as query, or "" if none. Use query for places, people and subjects. For general headlines or a morning briefing use {"query":"","filters":[{"category":"news"}]}. ' +
   'Use filters only for explicit restrictions, one per object. Use area only for a requested followed local feed and topic only for a requested tracked topic. ' +
-  'Use view saved for saved stories, history for previously read stories and queue for the unread queue. Use category news for reporting, article for blogs and features. ' +
+  'Use view history for previously read stories and unread=true for unread stories. Use category news for reporting, article for blogs and features. ' +
   'Examples: "What is happening in Japan?" -> {"query":"Japan","filters":[]}. ' +
   '"Unread videos about solar power" -> {"query":"solar power","filters":[{"unread":true},{"category":"video"}]}. '
 const responseFormat = z.object({
@@ -897,7 +875,7 @@ export async function chat(input: unknown) {
         'You are Local Rag, a personal reading assistant. Select one tool for the latest user request. Do not output reasoning.',
         'Use discover_sources for recommendations of publications, news sources or feeds to follow, including for a place or topic. Use references only when asked about links or citations in the library.',
         'Use general for background knowledge, explanations beyond the reporting and advice that does not require current information or library data. Use it for follow-up questions about recommendations. Never use general for news updates.',
-        'Use browse for news briefings, morning headlines, news about a place, people or events, story searches and saved stories. The current highlights are only a sample. Always search the library for coverage, even if a previous search found nothing.',
+        'Use browse for news briefings, morning headlines, news about a place, people or events, and story searches. The current highlights are only a sample. Always search the library for coverage, even if a previous search found nothing.',
         'When currentStory is present, default to answer for questions, explanations, summaries and follow-ups about it. Resolve “this”, “it” and “the author” against that story. Use browse for explicit searches or additional coverage. With no open story, use answer only if the highlights suffice.',
         'Use catchup for missed stories, source_health for subscription quality and research for comparisons and changes in library coverage.',
         'Use library for subscriptions, tracked topics, source priorities and counts. Priority 5 means Never miss. Only select it on explicit request.',
@@ -912,12 +890,8 @@ export async function chat(input: unknown) {
   const used: string[] = []
   {
     const answer = await ask(thread, { model: selected, format: z.toJSONSchema(decision) })
-    let { tool: name } = decision.parse(JSON.parse(answer.content))
+    const { tool: name } = decision.parse(JSON.parse(answer.content))
     const request = messages.at(-1)!.content
-    const savedSearch =
-      /\bsaved (?:stories|articles|posts|videos|items)\b/i.test(request) &&
-      !/\bhow many\b/i.test(request)
-    if (name === 'library' && savedSearch) name = 'browse'
     if (name === 'general') return { text: await generalAnswer(messages, selected, current), used }
     if (name === 'answer')
       return { text: await formattedAnswer(messages, current ? [] : context, current, selected), used }
@@ -952,7 +926,6 @@ export async function chat(input: unknown) {
         if (name === 'browse') {
           const { query, filters } = chatBrowse.parse(args)
           args = Object.assign({ query }, ...filters)
-          if (savedSearch) args.view = 'saved'
           if (args.area && !areas().some((a) => a.name === args.area)) {
             args.query ||= args.area
             delete args.area
@@ -1038,7 +1011,7 @@ export async function chat(input: unknown) {
           report.days +
           ' days\n' +
           (inactive
-            ? 'No positive feedback, saved items or reads recorded in the retained sample. A visit alone does not establish usefulness.\n'
+            ? 'No positive feedback or reads recorded in the retained sample. A visit alone does not establish usefulness.\n'
             : '') +
           rows
             .slice(0, 30)
@@ -1109,7 +1082,7 @@ export async function chat(input: unknown) {
       }
     }
     if (name === 'library') {
-      const { sources, topics, unread, saved } = info()
+      const { sources, topics, unread } = info()
       const question = messages.at(-1)!.content
       const asked = question.match(/priority\s*([1-5])/i)?.[1]
       const never = /never miss|always|protected/i.test(question) || asked === '5'
@@ -1144,7 +1117,7 @@ export async function chat(input: unknown) {
                   '### Tracked topics (' + topics.length + ')',
                   ...topics.map((t) => '- ' + t.name + ' · ' + t.count + ' unread'),
                   '',
-                  unread + ' unread · ' + saved + ' saved',
+                  unread + ' unread',
                 ]),
           ].join('\n'),
           used,
@@ -1159,7 +1132,6 @@ export async function chat(input: unknown) {
         })),
         topics,
         unread,
-        saved,
       }
     }
     if (name === 'browse' && args.query) {

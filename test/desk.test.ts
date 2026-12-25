@@ -2,14 +2,14 @@ import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseFeed } from '../server/feeds.ts'
 process.env.READER_DB = ':memory:'
-const { db, run, ingest, day, story } = await import('../server/db.ts')
+const { db, run, ingest, day, story, prune } = await import('../server/db.ts')
 const { details, browse } = await import('../server/rank.ts')
 const { execute, tools } = await import('../server/tools.ts')
 const { timeline, threadAction, edition, entity, profile, configure, changes, translate } =
   await import('../server/desk.ts')
 const { feedback, assess } = await import('../server/editor.ts')
 const { collectLinks, outlinks } = await import('../server/discover.ts')
-const { opml, annotate, clearBacklog, healthReport, activity } = await import('../server/library.ts')
+const { opml, annotate, healthReport, activity } = await import('../server/library.ts')
 const { parseCaptions, progress, mediaInfo } = await import('../server/media.ts')
 const { encoder } = await import('../server/ai.ts')
 const entry = (n: number, title = 'The city approves a new rail network in Berlin') => ({
@@ -21,11 +21,11 @@ const entry = (n: number, title = 'The city approves a new rail network in Berli
   image: '',
 })
 beforeEach(() => {
-  db.exec(`delete from stories;delete from sources;delete from threads;delete from preferences;delete from editions;delete from sqlite_sequence;
+  db.exec(`delete from stories;delete from history;delete from sources;delete from threads;delete from preferences;delete from editions;delete from sqlite_sequence;
  insert into sources(id,name,url,site,mode,kind,shelf,volume) values(1,'News & Sport','https://news.org/rss','https://news.org','auto','RSS','News',6),
  (2,'Regional','https://region.org/rss','https://region.org','auto','RSS','News',4),(3,'Channel','https://www.youtube.com/feeds/videos.xml','https://www.youtube.com','auto','YouTube','YouTube',3);`)
 })
-test('persistent timeline, checkpoints, mutes and repeat suppression leave channel queues intact', async () => {
+test('persistent timeline, checkpoints, mutes and repeat suppression leave unread items available', async () => {
   ingest(1, [entry(1)])
   const thread = details(1).thread
   threadAction(1, 'follow')
@@ -37,7 +37,7 @@ test('persistent timeline, checkpoints, mutes and repeat suppression leave chann
   assert.equal((await browse()).stories.length, 0)
   threadAction(1, 'mute')
   assert.equal((await browse()).stories.length, 0)
-  assert.equal((await browse({ view: 'queue' })).stories.length, 2)
+  assert.equal((await browse({ view: 'all', unread: true })).stories.length, 2)
   threadAction(1, 'normal')
   await execute('feedback', { id: 2, action: 'read' })
   assert.equal((await browse()).stories.length, 0)
@@ -137,28 +137,28 @@ test('podcast enclosure, duration, transcript timing and resumed playback', asyn
   assert.equal(mediaInfo(1).duration, 3784)
   progress(1, 42)
   run('update stories set seen=1')
-  assert.equal((await browse({ view: 'queue', resume: true })).stories[0].position, 42)
+  assert.equal((await browse({ view: 'media', resume: true })).stories[0].position, 42)
   assert.equal((await browse({ view: 'all', resume: true, minSeconds: 3600 })).stories[0].position, 42)
   assert.equal((await browse({ view: 'all', maxSeconds: 800 })).stories.length, 0)
   assert.deepEqual(parseCaptions('{"events":[{"tStartMs":60900,"segs":[{"utf8":"Hi"}]}]}'), [
     { start: 60, text: 'Hi' },
   ])
 })
-test('health, OPML escaping, backlog preview, notes and time accounting', async () => {
+test('health, OPML escaping, notes and time accounting', async () => {
   ingest(1, [entry(1), entry(2), entry(3)])
   annotate(1, 'Save for a rainy day')
   activity(1, 21)
   assert.match(opml(), /News &amp; Sport/)
   assert.equal(healthReport().seconds, 21)
-  const o = { before: Date.now(), maxPriority: 4 }
-  assert.equal(clearBacklog(o).count, 2)
-  assert.equal(story(2)?.skipped, 0)
-  assert.equal(clearBacklog({ ...o, apply: true }).count, 2)
-  assert.equal(
-    (await browse({ view: 'saved', annotated: true })).stories[0].note,
-    'Save for a rainy day',
-  )
-  assert.equal(story(1)?.skipped, 0)
+  assert.equal(story(1)?.saved, 0)
+  await execute('edit_source', { id: 1, action: 'unfollow' })
+  prune(Date.now() + 181 * day)
+  const filter = { view: 'all', annotated: true } as const
+  assert.equal((await browse(filter)).stories[0].note, 'Save for a rainy day')
+  annotate(1, '')
+  assert.equal((await browse(filter)).stories.length, 0)
+  prune(Date.now() + 181 * day)
+  assert.equal(story(1), undefined)
 })
 test('blogroll, speaker and social link discovery stay tied to a source', () => {
   const links = collectLinks(

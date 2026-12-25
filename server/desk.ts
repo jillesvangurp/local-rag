@@ -127,10 +127,9 @@ export function profile() {
   const { items } = current()
   const weights = new Map<string, { name: string; score: number; why: string[] }>()
   for (const s of items) {
-    if (!s.seen && !s.visited && !s.vote && !s.saved && !s.signal) continue
+    if (!s.seen && !s.visited && !s.vote && !s.signal) continue
     const rating =
       s.vote * 3 +
-      Number(s.saved) * 2 +
       (s.signal === 'dissent' || s.signal === 'poor'
         ? 2
         : s.signal === 'less'
@@ -145,15 +144,7 @@ export function profile() {
       if (w.why.length < 3)
         w.why.push(
           (signalNames[s.signal] ||
-            (s.vote > 0
-              ? 'Liked'
-              : s.vote < 0
-                ? 'Disliked'
-                : s.saved
-                  ? 'Saved'
-                  : s.seen
-                    ? 'Read'
-                    : 'Visited')) +
+            (s.vote > 0 ? 'Liked' : s.vote < 0 ? 'Disliked' : s.seen ? 'Read' : 'Visited')) +
             ' · ' +
             s.title.slice(0, 95),
         )
@@ -252,7 +243,7 @@ function assemble(
   const used = new Set<number>()
   let remaining = minutes
   const channels = new Map<number, number>()
-  const candidates = items.filter((s) => !s.read && !s.skipped && s.readPriority !== 'avoid')
+  const candidates = items.filter((s) => s.unread && s.readPriority !== 'avoid')
   const recent = candidates.filter((s) => Date.now() - s.published < day)
   const worth = (s: (typeof items)[number]) =>
     s.grades.evidence +
@@ -537,10 +528,7 @@ export async function translate(id: number, target: 'English', part: 'headline' 
 export async function perspectives() {
   const { items } = current()
   const past = items
-    .filter(
-      (s) =>
-        s.publisher.active && (s.saved || s.vote > 0 || s.seen || s.signal === 'dissent') && s.v.length,
-    )
+    .filter((s) => s.publisher.active && (s.vote > 0 || s.seen || s.signal === 'dissent') && s.v.length)
     .sort((a, b) => b.vote - a.vote || b.seen - a.seen)
     .slice(0, 30)
   if (!past.length) return []

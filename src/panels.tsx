@@ -431,7 +431,7 @@ export function Sources({
               className="icon"
               title="Unfollow"
               onClick={() => {
-                if (confirm('Unfollow ' + s.name + '? Saved stories will remain.'))
+                if (confirm('Unfollow ' + s.name + '?'))
                   void change('edit_source', { id: s.id, action: 'unfollow' })
               }}
             >
@@ -471,7 +471,7 @@ function LocalModels({ lib, reload }: { lib: Library; reload: () => void }) {
       fail(
         save && e instanceof Error
           ? e.message
-          : 'Could not list local models. Check that Ollama is running.',
+          : 'Feeds and keyword search work without AI. To use local models, start Ollama and click Refresh list.',
       )
     } finally {
       setBusy(false)
@@ -613,8 +613,9 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
         </>
       ) : h?.macOS && !h.profiles.length ? (
         <p>
-          Run <code>npm run firefox:build</code> in the project and reopen Settings to choose a profile
-          folder.
+          To choose a folder, run <code>&quot;./Local Rag.command&quot; firefox:build</code> in the
+          extracted ZIP folder or <code>npm run firefox:build</code> in a source checkout. Then reopen
+          Settings.
         </p>
       ) : (
         h &&
@@ -654,9 +655,9 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
       {(error || h?.error) && <p className="error">{error || h?.error}</p>}
       <h3>Reading history</h3>
       <p>
-        News leaves For you after 4 days and social posts after 2. Never miss stays in your inbox. Read
-        and skipped stories expire after 30 days, others after 90. Rated stories last at least 180 days.
-        Saved stories stay until you unsave them.
+        News leaves For you after 4 days and social posts after 2. Never miss keeps unread stories. Read
+        stories expire after 30 days, others after 90. Ratings extend retention to at least 180 days.
+        Stories with personal notes stay while the note is attached.
       </p>
       <h3>Connect another assistant</h3>
       <p>Local MCP endpoint</p>
@@ -770,11 +771,7 @@ export function Chat({
             <div className="prompts">
               <h2>{item ? 'Dig into this story' : 'What’s on your mind?'}</h2>
               {(item
-                ? [
-                    'What’s the main argument?',
-                    'Show me other coverage of this topic',
-                    'Save this story',
-                  ]
+                ? ['What’s the main argument?', 'Show me other coverage of this topic']
                 : [
                     'What should I read today?',
                     'Which stories cover my topics?',
