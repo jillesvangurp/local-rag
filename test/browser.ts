@@ -427,12 +427,36 @@ try {
     assert.equal(await page.locator('button.source-line').count(), 1)
     await page.locator('button.source-line').first().click()
     await page.getByText('No checks logged yet.').waitFor()
+    // Exercise missing, broken and working photos in the same grid.
+    await page.route(
+      '**/api/tool/browse',
+      async (route) => {
+        const result = await (await route.fetch()).json()
+        result.stories[0].source = 99
+        result.stories[1].image = true
+        result.stories[2].image = true
+        return route.fulfill({ json: result })
+      },
+      { times: 1 },
+    )
+    await page.route('**/icon/99', (route) => route.fulfill({ path: 'public/mark.svg' }))
+    await page.route('**/image/2', (route) => route.abort())
+    await page.route('**/image/3', (route) => route.fulfill({ path: 'public/mark.svg' }))
     await page.locator('nav>button').filter({ hasText: 'All stories' }).click()
     await rows.first().waitFor()
     await page.getByText('63 stories', { exact: true }).waitFor()
     assert.equal(new URL(page.url()).hash, '#all')
     await page.getByTitle('Grid view').click()
-    await page.locator('.story-grid article').first().waitFor()
+    await page
+      .locator('.story-grid article')
+      .first()
+      .locator('.source-cover img[src="/icon/99"]')
+      .waitFor()
+    await rows.nth(1).locator('.source-cover .monogram').waitFor()
+    await rows.nth(2).locator('.photo img').waitFor()
+    await page.unroute('**/icon/99')
+    await page.unroute('**/image/2')
+    await page.unroute('**/image/3')
     await page.locator('.explorer').getByText('24h').click()
     await page.getByText('23 stories', { exact: true }).waitFor()
     const lower = page.getByLabel('Minimum publication time')
@@ -486,6 +510,7 @@ try {
     await page.getByText('63 stories', { exact: true }).waitFor()
     await page.getByTitle('List view').click()
     await rows.first().getByLabel('Already read').waitFor()
+    assert.equal(await page.locator('.source-cover').count(), 0)
     await rows.first().getByTitle('Mark unread', { exact: true }).click()
     await rows.first().getByTitle('Mark read', { exact: true }).waitFor()
     await page.getByRole('button', { name: 'Explore', exact: true }).click()

@@ -114,9 +114,16 @@ const nav = [
 ] as const
 const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard, Headphones]
 const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
-function Photo({ s }: { s: Card }) {
+function Photo({ s, grid = false }: { s: Card; grid?: boolean }) {
   const [failed, bad] = useState(false)
-  if (!s.image || failed) return null
+  if (!s.image || failed) {
+    if (!grid) return null
+    return (
+      <div className="source-cover" aria-hidden="true">
+        <Logo id={s.source} name={s.name} kind={s.kind} />
+      </div>
+    )
+  }
   return (
     <div className="photo">
       <img
@@ -648,7 +655,7 @@ function App() {
             if (e.key === 'Enter') open(s.id)
           }}
         >
-          {!compact && <Photo s={s} />}
+          {!compact && <Photo s={s} grid={grid} />}
           <div className="copy">
             <Byline s={s} />
             <h2>{s.title}</h2>

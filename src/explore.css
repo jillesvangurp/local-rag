@@ -328,11 +328,31 @@
   font-size: 21px;
   overflow-wrap: anywhere;
 }
-.story-grid .row .photo {
+.story-grid .row :is(.photo, .source-cover) {
   width: 100%;
   min-height: 0;
   aspect-ratio: 1.9;
   border-radius: 6px;
+}
+.source-cover {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--tint);
+}
+.source-cover :is(.logo, .monogram) {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  font-size: 30px;
+}
+.story-grid .row .source-cover .logo {
+  padding: 8px;
+  background: #fff;
+}
+.source-cover .platform svg {
+  width: 30px;
+  height: 30px;
 }
 .story-grid .row .metadata {
   padding: 0;
