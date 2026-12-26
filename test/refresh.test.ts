@@ -2,13 +2,28 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import https from 'node:https'
-import { cooldown } from '../server/net.ts'
+import { cooldown, download } from '../server/net.ts'
 import { Readable } from 'node:stream'
 
 process.env.READER_DB = ':memory:'
 process.env.READER_NO_WORKERS = '1'
 const { startRefresh, refreshAll, refreshStatus } = await import('../server/refresh.ts')
 const { follow, refresh, story, run, source } = await import('../server/db.ts')
+
+test('an immediate connection failure reaches the request error handler', async (t) => {
+  const failure = Object.assign(new Error('Network unreachable'), { code: 'ENETUNREACH' })
+  t.mock.method(https, 'get', (url: URL, options: https.RequestOptions) => {
+    const req = new EventEmitter()
+    // Node wires socket errors to the request after starting the lookup.
+    options.lookup!(url.hostname, { family: 4 }, () => {
+      assert.ok(req.listenerCount('error'), 'connection started before error handling was ready')
+      req.emit('error', failure)
+    })
+    return req
+  })
+  await assert.rejects(download('https://1.0.0.1/feed'), failure)
+})
+
 test('parallel refresh adds every result and reuses ETags', async (t) => {
   let version = 1
   let fail = false
@@ -224,4 +239,34 @@ test('custom intervals, due-only jobs, scheduled checks and dashboard history ag
   assert.equal(row.arrivals.at(-1), 1)
   prune(now + 31 * day)
   assert.equal(syncHistoryForSource(41).length, 0)
+})
+
+test('scheduled sync retries after a minute offline and clears the failure on recovery', async (t) => {
+  const { scheduledRefresh } = await import('../server/refresh.ts')
+  run('update sources set active=0')
+  run("insert into sources(id,kind,name,url,selector) values(51,'RSS','Feed','https://1.0.0.2/rss','')")
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  let attempts = 0
+  t.mock.method(https, 'get', (_url: URL, _opts: unknown, cb: (response: Readable) => void) => {
+    const req = new EventEmitter()
+    queueMicrotask(() => {
+      if (++attempts === 1)
+        req.emit('error', Object.assign(new Error('Network unreachable'), { code: 'ENETUNREACH' }))
+      else cb(Object.assign(Readable.from([]), { statusCode: 304, headers: {} }))
+    })
+    return req
+  })
+  await scheduledRefresh()
+  assert.equal(source(51)!.failures, 1)
+  assert.equal(source(51)!.due, now + 60000)
+  now += 59000
+  await scheduledRefresh()
+  assert.equal(attempts, 1)
+  now += 1000
+  await scheduledRefresh()
+  assert.equal(attempts, 2)
+  assert.equal(source(51)!.failures, 0)
+  assert.equal(source(51)!.error, '')
+  assert.equal(source(51)!.succeeded, now)
 })

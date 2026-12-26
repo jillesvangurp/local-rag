@@ -94,7 +94,8 @@ async function downloadOnce(url: string, u: URL, headers: Record<string, string>
       u,
       {
         family: ip.family,
-        lookup: (_host, _opts, cb) => cb(null, ip.address, ip.family),
+        // Let Node attach socket error handlers before connect can fail synchronously.
+        lookup: (_host, _opts, cb) => setImmediate(cb, null, ip.address, ip.family),
         agent: false,
         signal: AbortSignal.timeout(audio ? 180000 : 14000),
         headers: { 'User-Agent': 'LocalRag/1.0 (personal feed reader)', Accept: '*/*', ...headers },

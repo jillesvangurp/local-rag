@@ -494,6 +494,11 @@ export async function fillPublicationDates(fetchDate = fetchPublication) {
   }
 }
 
+function connectivityError(error: unknown) {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return ['ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH', 'EAI_AGAIN', 'ENOTFOUND'].includes(code ?? '')
+}
+
 // A null result means we reused a recent check or respected a server pause.
 async function update(s: Source) {
   if (availableAt(s) > Date.now()) return null
@@ -517,10 +522,13 @@ async function update(s: Source) {
     )
   } catch (error) {
     if (error instanceof DeferredRequest) return null
+    // Retry quickly after a Wi-Fi interruption, still backing off for persistent failures.
+    const base = connectivityError(error) ? 60000 : 900000
+    const now = Date.now()
     run(
       'update sources set checked=?,due=max(retry_after,?),error=?,failures=failures+1 where id=?',
-      Date.now(),
-      Date.now() + Math.min(day, 900000 * 2 ** s.failures),
+      now,
+      now + Math.min(day, base * 2 ** s.failures),
       String(error).slice(0, 200),
       s.id,
     )
