@@ -399,6 +399,14 @@ export function info() {
   const { items, topics, publishers, localAreas, articleTags, latestStory } = current()
   const active = items.filter((s) => s.publisher.active)
   const unread = active.filter((s) => !done(s) && !expired(s) && !isShared(s))
+  const bySource = new Map<number, { unread: number; shelfUnread: number }>()
+  for (const s of unread) {
+    const counts = bySource.get(s.source) ?? { unread: 0, shelfUnread: 0 }
+    counts.unread++
+    // The News group opens on reporting, while a publisher opens on all its posts.
+    if (s.publisher.shelf !== 'News' || s.type === 'news') counts.shelfUnread++
+    bySource.set(s.source, counts)
+  }
   return {
     areas: localAreas,
     tags: [
@@ -443,7 +451,7 @@ export function info() {
         intervalMinutes: p.interval_minutes,
         effectiveMinutes: checkInterval(p) / 60000,
         available: availableAt(p),
-        unread: unread.filter((s) => s.source === p.id).length,
+        ...(bySource.get(p.id) ?? { unread: 0, shelfUnread: 0 }),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     topics: topics.map((t) => ({ name: t.name, count: unread.filter((s) => match(s, t)).length })),

@@ -537,6 +537,9 @@ test('publisher groups keep blog posts out of News and section labels split mixe
   const find = (category: string) =>
     browse({ view: 'all', category }).then((p) => p.stories.map((s) => s.title))
   assert.deepEqual(await find('news'), ['Poll shows shift in public opinion'])
+  const paper = info().sources.find((s) => s.id === 1)!
+  assert.equal(paper.shelfUnread, 1)
+  assert.ok(paper.unread > paper.shelfUnread)
   assert.equal((await find('article')).length, 2)
   assert.equal((await find('opinion')).length, 4)
   assert.equal((await browse({ view: 'all', source: 1 })).stories.length, 6)

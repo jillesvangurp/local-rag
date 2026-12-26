@@ -854,18 +854,22 @@ function App() {
             )}
           </div>
           {groups.map((group, i) => {
-            const members =
-              lib?.sources.filter(
-                (s) =>
-                  s.shelf === group &&
-                  [s.name, s.kind, s.url, ...s.tags]
-                    .join(' ')
-                    .toLowerCase()
-                    .includes(sourceQuery.toLowerCase()),
-              ) || []
+            const sources = lib?.sources.filter((s) => s.shelf === group) ?? []
+            const members = sources.filter((s) =>
+              [s.name, s.kind, s.url, ...s.tags]
+                .join(' ')
+                .toLowerCase()
+                .includes(sourceQuery.toLowerCase()),
+            )
             const expandedGroup = expanded.includes(group) || !!sourceQuery
             const Icon = [Newspaper, BookOpen, Clapperboard, MessagesSquare, Globe2][i]
             if (!members.length) return null
+            // Searching the sidebar narrows the source list, but the group still opens the full shelf.
+            const unread = sources.reduce(
+              (sum, s) =>
+                sum + (s.priority >= (filter.minPriority ?? 1) ? (s.shelfUnread ?? s.unread) : 0),
+              0,
+            )
             return (
               <div key={group} className="shelf">
                 <div
@@ -873,7 +877,7 @@ function App() {
                 >
                   <button
                     className="group-link"
-                    title={'Browse ' + group}
+                    title={`Browse ${group} · ${unread} unread · ${sources.length} ${sources.length === 1 ? 'source' : 'sources'}`}
                     onClick={() =>
                       go({
                         shelf: group,
@@ -885,7 +889,7 @@ function App() {
                   >
                     <Icon />
                     {group}
-                    <small>{members.length}</small>
+                    <small>{unread || ''}</small>
                   </button>
                   <button
                     aria-expanded={expandedGroup}

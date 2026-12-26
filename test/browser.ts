@@ -139,6 +139,9 @@ try {
     const rows = page.locator('article')
     await rows.first().waitFor()
     assert.equal(await rows.count(), 3)
+    const youtube = page.getByTitle('Browse YouTube')
+    assert.equal(await youtube.locator('small').innerText(), '3')
+    assert.equal(await youtube.getAttribute('title'), 'Browse YouTube · 3 unread · 1 source')
     await page.getByRole('button', { name: 'Sync status and options' }).click()
     await page.getByRole('button', { name: 'Refresh all' }).click()
     await page.getByText('1 of 3 sources · 1 new story').waitFor()
@@ -1160,6 +1163,16 @@ try {
     await page.getByText('Exit Reader').click()
     await page.getByRole('heading', { name: 'All stories', exact: true }).waitFor()
     await page.getByTitle('Menu', { exact: true }).click()
+    for (const group of ['Mastodon', 'Bluesky']) {
+      await page.getByTitle(`Browse ${group} · 0 unread · 1 source`).waitFor()
+      assert.equal(
+        await page
+          .getByTitle('Browse ' + group)
+          .locator('small')
+          .textContent(),
+        '',
+      )
+    }
     await page.locator('nav button').filter({ hasText: 'Library report' }).first().click()
     const download = page.waitForEvent('download')
     await page.getByRole('link', { name: 'Export with rules & settings' }).click()
