@@ -142,7 +142,7 @@ The reader compares the decision model with RSS categories, URL sections, headli
 - Local Rag checks feed sections, URLs and headings for explicit labels such as Opinion, Kommentar or Opinie. The decision model reads headlines and short previews from the last seven days, up to 32 unread stories per pass. It chooses a main subject and a reading priority in the same local request. It also checks up to six recent tracked topics that match the tag vocabulary and classifies genre and scope for news publishers. All tracked topics still work in text and vector search. Results are cached by model and prompt version. Switching classifiers revisits recent unread items in the background. Your edits and saved summaries stay in place. Ambiguous headlines can be misclassified. In Manage sources you can assign a dedicated opinion feed the **Opinion** content type.
 - When a news publisher gives no explicit genre, the classifier picks the best of six descriptions. Reports of events and attributed statements go to **News**. A writer arguing their own position goes to **Opinion**. Background stories, practical advice and reviews, gossip, and humor each have their own internal label and appear in **Articles**. The reader retains the winning label and confidence. Source settings and explicit publisher labels take precedence.
 - Choose **Tags** in **Explore** or **Filters** in **History** to search for tags and include or exclude them. All included tags must match. Any excluded tag hides a story. Switch between **Grouped tags** and **Tag cloud** in the picker. The cloud sorts tags alphabetically and scales their text by story count. The browser remembers your choice.
-- **Save query** in Explore or History keeps the current view and all applied filters in the sidebar, including search text, sources, tags and exclusions, dates, priority sliders and sort order. Rag Reader queries reopen the selected subscription or folder. Relative windows such as **24h** keep moving, while dates set with the sliders stay fixed. Use the pencil to rename a query, replace it with your current filters or delete it.
+- **Save query** in Explore or History keeps the current view and all applied filters in the sidebar, including search text, sources, tags and exclusions, dates, priority sliders and sort order. Rag Reader queries reopen the selected subscription or folder. Presets and custom **Published** slider ranges move with the current time. For example, a saved range from 6 hours ago to 2 hours ago always shows that four-hour window. Selecting a histogram bar alone saves its exact dates. Use the pencil to rename a query, replace it with your current filters or delete it.
 - Automatic tags use a [shared English vocabulary](server/editorial.ts). For example, *Wirtschaft*, *Economie* and *Business* map to **economy**. Publisher sections provide clues. Only recognized subjects appear as automatic tags, including tags suggested by summaries and research. A story may have no tag if its subject is unclear. Your own labels stay separate.
 - **From articles** shows a source’s eight most frequent tags. Each retained article counts once per tag, including your edits. Click a tag to see matching stories or search for it in **Manage sources**. These counts describe the source. Only labels you add to the source yourself apply to all its articles. Article edits take precedence over inherited labels and future model updates.
 - Open a story to view related library stories. Choose **Find people and follow-ups** to look for names, questions and links in the article. On narrow screens use **Tags & AI research** to jump below the story. When the article links a name to a Bluesky or Mastodon account or gives a handle beside the name, check the handle and choose **Follow on Bluesky** or **Follow on Mastodon**. This opens the profile so you can confirm the follow there. **Add source** subscribes to a feed in the reader.
@@ -358,11 +358,28 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 | `media`, `progress`, `worth` | Load chapters or transcripts, resume playback and find highlights. |
 | `source_health`, `annotate`, `preview_feed` | Audit sources, add personal notes and preview feeds by URL with optional `selector` and `unseenOnly`. |
 | `library`, `browse` | List sources and topics, filter by class, reading state, `shelf`, `tags` or `excludeTags`, and search. Use offset and limit to page. |
+| `list_queries`, `run_query`, `save_query`, `remove_query` | Inspect, run, create, rename, replace or delete the sidebar’s saved filters and queries. |
 | `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for AI research. |
 | `get_source_rules`, `preview_source_rules`, `review_source_rules`, `set_source_rules` | Inspect, test, improve and replace one subscription’s ordered rules and default tags. |
 | `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add`, `negate` or `remove`. |
 | `article`, `summarize`, `discover_sources` | Read text and related stories, select excerpts, and suggest publications. |
 | `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. Set `intervalMinutes` on `edit_source` to 5–43200 or 0 for automatic scheduling. Set `newsSection` on `follow` or `edit_source` to `auto`, `mixed`, `local`, `technology`, `world` or `other`. |
+
+To save a filter through MCP, call `save_query` with a name and the full view state. For example, this saves unread news from the last 24 hours.
+
+```json
+{
+  "name": "Daily news",
+  "state": {
+    "mode": "browse",
+    "filter": { "view": "all", "category": "news", "hideRead": true, "publishedHours": 24 }
+  }
+}
+```
+
+For Rag Reader, use a state such as `{"mode":"reader","scope":"Blogs","filter":{"excludeTags":["sports"]}}`. The scope can be `all`, `starred`, a folder name or a numeric source ID.
+
+Call `list_queries` to get the IDs, names and full states. Pass `{"id":7,"limit":10}` to `run_query` to see current matches without changing read status. If `more` is true, pass the returned `next` object to `run_query` for the next page. To rename or replace a query, edit its entry from `list_queries` and send the full entry including `id` to `save_query`. To delete just the saved filter, pass its `id` to `remove_query`.
 
 To edit rules through MCP, use `library` to find the source ID, `ruleCount` and `manualTags`. Call `get_source_rules` with `{"source":42}` to read the complete `config` and its `revision`. Edit that config or ask `review_source_rules` for a proposal with optional `guidance`. Both review and preview leave the saved rules alone.
 

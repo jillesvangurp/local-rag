@@ -87,6 +87,7 @@ export function QueryForm({
       <p>
         Saves the {state.mode === 'reader' ? 'Rag Reader' : 'story'} view with all applied filters and
         priorities.
+        {filter.publicationRange && ' The publication range moves with the current time.'}
       </p>
       <div className="tagline">
         {[included, filter.excludeTags ?? []].map((tags, excluded) =>

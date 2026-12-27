@@ -1,3 +1,4 @@
+import { resolvePublication, savedPublication } from './publication-range.ts'
 import { localeFilter, localeTag, matchesLocale, sourceLocale } from './locale.ts'
 import { areas, areaEdit, editArea, suggestAreas } from './areas.ts'
 import { newsSections, sourceSections } from './genre.ts'
@@ -36,7 +37,17 @@ import { editTag, shelves } from './tags.ts'
 import { refreshAll } from './refresh.ts'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { browse, categories, current, details, info, related, suggestions, views } from './rank.ts'
+import {
+  browse,
+  categories,
+  current,
+  details,
+  info,
+  related,
+  savedQueries,
+  suggestions,
+  views,
+} from './rank.ts'
 import { one, run, source, sources, story, follow, refresh, setIntervalMinutes } from './db.ts'
 import { domain } from './links.ts'
 import { chatModel } from './models.ts'
@@ -503,8 +514,56 @@ export const tools: Record<string, Tool> = {
     },
     true,
   ),
+  list_queries: tool(
+    'List saved sidebar filters and queries with their IDs, names and full state. Optionally select one by ID. Use run_query to see matching stories.',
+    z.object({ id: id.optional() }),
+    ({ id }) => ({ savedQueries: savedQueries(id) }),
+  ),
+  run_query: tool(
+    'Run a saved browse or Reader query by ID from list_queries against the current library without changing read status. If more is true, pass next as the complete arguments for the next page.',
+    z.strictObject({
+      id,
+      limit: filter.shape.limit,
+      offset: filter.shape.offset,
+      cursor: z
+        .strictObject({
+          before: readerOptions.shape.before.unwrap(),
+          through: id,
+          asOf: period,
+        })
+        .optional(),
+    }),
+    async ({ id, limit, offset, cursor }) => {
+      const [saved] = savedQueries(id)
+      if (!saved) throw Error('This saved query no longer exists.')
+      const { state } = saved
+      if (state.mode === 'browse') {
+        if (cursor) throw Error('Use offset for browse queries.')
+        const page = await browse({ ...state.filter, limit, offset })
+        const next = page.more ? { id, limit, offset: (offset ?? 0) + page.stories.length } : undefined
+        return { ...page, next }
+      }
+      if (offset !== undefined) throw Error('Use the returned cursor for Reader queries.')
+      // Keep the original time window and story cutoff while paging through Reader.
+      const page = readerStream({
+        scope: state.scope,
+        filter: cursor ? resolvePublication(state.filter, cursor.asOf) : state.filter,
+        through: cursor?.through,
+        before: cursor?.before,
+        limit: readerOptions.shape.limit.parse(limit),
+      })
+      const last = page.stories.at(-1)
+      const asOf = cursor?.asOf ?? page.facets?.now
+      const through = cursor?.through ?? page.counts?.through
+      const next =
+        page.more && last
+          ? { id, limit, cursor: { asOf, through, before: { published: last.published, id: last.id } } }
+          : undefined
+      return { ...page, next }
+    },
+  ),
   save_query: tool(
-    'Save a named browse or Reader filter in the sidebar. Supply its ID to edit an existing query.',
+    'Create a named sidebar filter or supply its ID from list_queries to rename or replace it. Pass the full state. Use browse filters without paging or aggregate, or Reader scope and filters. publishedHours and publicationRange roll forward. Use since/before for fixed timestamps in milliseconds.',
     z.object({
       id: id.optional(),
       name,
@@ -517,7 +576,7 @@ export const tools: Record<string, Tool> = {
       ]),
     }),
     ({ id, name, state }) => {
-      const json = JSON.stringify(state)
+      const json = JSON.stringify({ ...state, filter: savedPublication(state.filter, Date.now()) })
       const result = id
         ? run('update or ignore saved_queries set name=?, state=? where id=?', name, json, id)
         : run('insert or ignore into saved_queries(name,state) values(?,?)', name, json)
@@ -526,12 +585,12 @@ export const tools: Record<string, Tool> = {
           throw Error('This saved query no longer exists.')
         throw Error('A saved query already has that name.')
       }
-      return { id: id ?? Number(result.lastInsertRowid), name, state }
+      return savedQueries(id ?? Number(result.lastInsertRowid))[0]
     },
     true,
   ),
   remove_query: tool(
-    'Remove a saved query from the sidebar.',
+    'Remove a saved query by ID from list_queries. Leaves stories and subscriptions unchanged.',
     z.object({ id }),
     ({ id }) => ({ removed: !!run('delete from saved_queries where id=?', id).changes }),
     true,

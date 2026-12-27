@@ -1,3 +1,4 @@
+import { resolvePublication } from './publication-range.ts'
 import { lengthNames, tagTypes } from './tag-types.ts'
 import { languageFilter, localeFilter } from './locale.ts'
 import { z } from 'zod'
@@ -37,7 +38,14 @@ const tagList = z
 export const exploreOptions = z.strictObject({
   locale: localeFilter.optional(),
   publishedHours: id.max(2160).optional(),
-  publicationRange: z.object({ from: period.optional(), until: period.optional() }).optional(),
+  publicationRange: z
+    .object({
+      from: period.optional(),
+      until: period.optional(),
+      fromAgoMs: z.number().int().optional(),
+      untilAgoMs: z.number().int().optional(),
+    })
+    .optional(),
   readPriority: z.enum(buckets).optional(),
   minReadPriority: z.enum(buckets).optional(),
   hideRead: z.boolean().optional(),
@@ -65,12 +73,8 @@ function matches(scope: ReaderScope, item: Item) {
 // Explore applies across subscriptions. The selected folder or source narrows
 // the list and its charts, while the tree keeps all matching subscriptions.
 function selection(scope: ReaderScope, filter: ReaderFilter, through: number, charts: boolean) {
-  if (filter.publishedHours)
-    filter = {
-      ...filter,
-      since: Date.now() - filter.publishedHours * 3600000,
-      publishedHours: undefined,
-    }
+  const now = Date.now()
+  filter = resolvePublication(filter, now)
   const { matchesBase, matchesTime, matchesPriority } = explorePredicates(filter)
   const unread: Record<number, number> = {}
   const filtered = Object.values(filter).some((value) => (Array.isArray(value) ? value.length : !!value))
@@ -106,7 +110,7 @@ function selection(scope: ReaderScope, filter: ReaderFilter, through: number, ch
   return {
     rows,
     counts: charts ? { unread, starredUnread, matching, through, filter } : undefined,
-    facets: charts ? aggregateStories(rows, filter, Date.now(), timeline, priorities) : undefined,
+    facets: charts ? aggregateStories(rows, filter, now, timeline, priorities) : undefined,
   }
 }
 

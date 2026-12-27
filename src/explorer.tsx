@@ -1,3 +1,4 @@
+import { publicationBounds, rollingRange } from '../server/publication-range.ts'
 import { useState, useRef } from 'react'
 import { ChartNoAxesColumn, ChevronDown, Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { browseMode } from '../server/browse-mode.ts'
@@ -101,7 +102,8 @@ function PublishedRange({
 }) {
   const { start, end, step } = facets
   const [draft, setDraft] = useState<Bounds>()
-  const range = draft ?? filter.publicationRange ?? {}
+  const applied = publicationBounds(filter.publicationRange ?? {}, facets.now)
+  const range = draft ?? applied
   const low = range.from ?? start
   const high = range.until ?? end
   const span = end - start
@@ -122,9 +124,14 @@ function PublishedRange({
   }
   function commit(next: Bounds) {
     setDraft(undefined)
-    if (next.from !== filter.publicationRange?.from || next.until !== filter.publicationRange?.until)
+    if (next.from !== applied.from || next.until !== applied.until)
       change({
-        publicationRange: next.from === undefined && next.until === undefined ? undefined : next,
+        publicationRange:
+          next.from === undefined && next.until === undefined
+            ? undefined
+            : filter.since || filter.before
+              ? next
+              : rollingRange(next, facets.now),
       })
   }
   // The handles have separate hit areas even for a very narrow time window.
@@ -272,7 +279,10 @@ export function StoryExplorer({
         : filter.before
           ? 'Before ' + stamp(filter.before)
           : ''
-  const bounds = filter.publicationRange
+  const bounds =
+    filter.publicationRange && facets
+      ? publicationBounds(filter.publicationRange, facets.now)
+      : undefined
   const windowHours = range || bounds ? undefined : filter.publishedHours || 0
   const summary =
     bounds && facets

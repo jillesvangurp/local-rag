@@ -1,3 +1,4 @@
+import { resolvePublication } from './publication-range.ts'
 import type { ReaderFilter, ReaderScope } from './reader.ts'
 import { sourceLanguage, tagName, type Tag, type TagGroups } from './tag-types.ts'
 import { charactersPerMinute, countTags, lengthTag, tagMatcher } from './tags.ts'
@@ -68,7 +69,7 @@ export const views = ['home', 'all', 'quiet', 'history', 'discover', 'media'] as
 export type Filter = {
   aggregate?: boolean
   publishedHours?: number
-  publicationRange?: { from?: number; until?: number }
+  publicationRange?: ReaderFilter['publicationRange']
   readPriority?: Bucket
   minReadPriority?: Bucket
   hideRead?: boolean
@@ -420,6 +421,13 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
     minutes: Math.max(1, Math.ceil((s.size || s.excerpt.length) / charactersPerMinute)),
   }
 }
+export function savedQueries(id?: number) {
+  return all<{ id: number; name: string; state: string }>(
+    'select id, name, state from saved_queries where ? is null or id=? order by name',
+    id ?? null,
+    id ?? null,
+  ).map(({ id, name, state }) => ({ id, name, state: JSON.parse(state) as QueryState }))
+}
 export function info() {
   const { items, topics, publishers, localAreas, articleTags, latestStory } = current()
   const active = items.filter((s) => s.publisher.active)
@@ -434,9 +442,7 @@ export function info() {
   }
   return {
     areas: localAreas,
-    savedQueries: all<{ id: number; name: string; state: string }>(
-      'select id, name, state from saved_queries order by name',
-    ).map(({ id, name, state }) => ({ id, name, state: JSON.parse(state) as QueryState })),
+    savedQueries: savedQueries(),
     tagCounts: countTags(active),
     tags: [
       ...active.reduce((m, s) => {
@@ -644,6 +650,7 @@ export function aggregateStories(
     reading: reading.termsAggregation(4),
     readingDistribution: distribution.termsAggregation(4),
     priorities: priority.histogram(1).map(({ key, docCount }) => ({ level: key, count: docCount })),
+    now,
     start,
     step,
     end,
@@ -652,7 +659,8 @@ export function aggregateStories(
 }
 
 export async function browse(f: Filter = {}) {
-  if (f.publishedHours) f = { ...f, since: Date.now() - f.publishedHours * 3600000 }
+  const now = Date.now()
+  f = resolvePublication(f, now)
   const { items, topics, prefs } = current()
   const { view = 'home', limit = 30, offset = 0 } = f
   const feedback = items
@@ -744,7 +752,6 @@ export async function browse(f: Filter = {}) {
   // Rank before publisher limits and grouping so yesterday's leads cannot
   // use up a source's slots at the expense of this morning's reporting.
   const windows = mix && view !== 'discover' ? publicationWindows(f.category) : null
-  const now = Date.now()
   let ranked = pool
     .filter((s) => !results || results.has(s.id))
     .map((s) => {

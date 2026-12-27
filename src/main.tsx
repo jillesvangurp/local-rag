@@ -1,3 +1,4 @@
+import { savedPublication } from '../server/publication-range.ts'
 import type { Tag, TypedTag } from '../server/tag-types.ts'
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
 import { browseMode } from '../server/browse-mode.ts'
@@ -290,6 +291,8 @@ function App() {
     : !place
       ? { mode: 'browse', filter }
       : undefined
+  if (currentQuery && page.facets)
+    currentQuery.filter = savedPublication(currentQuery.filter, page.facets.now)
   const currentKey = currentQuery && queryKey(currentQuery)
   const activeQuery = currentKey
     ? lib?.savedQueries.find((q) => queryKey(q.state) === currentKey)
@@ -802,11 +805,13 @@ function App() {
         queries={lib.savedQueries}
         active={activeQuery?.id}
         edit={(id) => popup('savedQuery', String(id))}
-        open={(query) =>
-          query.mode === 'reader'
-            ? visit({ page: readerName, scope: query.scope, explore: query.filter })
-            : go(query.filter)
-        }
+        open={(query) => {
+          // Reopening the active query also refreshes its rolling time window.
+          if (query.filter.publicationRange || query.filter.publishedHours) update()
+          if (query.mode === 'reader')
+            visit({ page: readerName, scope: query.scope, explore: query.filter })
+          else go(query.filter)
+        }}
       />
     )
     function standardNav() {

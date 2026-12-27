@@ -897,6 +897,107 @@ test('Rag Reader marks a complete list including later pages, keeping other scop
   assert.deepEqual(markReaderRead({ scope: 'all', through, filter: {} }).marked, [])
 })
 
+test('saved slider ranges roll forward while Reader keeps its current selection frozen', async (t) => {
+  const { readerStream, markReaderRead } = await import('../server/reader.ts')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  ingest(1, [entry(1), entry(2, 1), entry(3, 2)])
+  const from = now - 2 * day
+  const until = now - day
+  await execute('save_query', {
+    name: 'Browse window',
+    state: { mode: 'browse', filter: { view: 'all', publicationRange: { from, until } } },
+  })
+  // Dragging just one handle inside a histogram bar must also move the other edge.
+  await execute('save_query', {
+    name: 'Reader window',
+    state: {
+      mode: 'reader',
+      scope: 'all',
+      filter: { since: from, before: now, publicationRange: { until } },
+    },
+  })
+  const [browseQuery, readerQuery] = info().savedQueries
+  const rolling = { fromAgoMs: 2 * day, untilAgoMs: day }
+  assert.deepEqual(browseQuery.state.filter, { view: 'all', publicationRange: rolling })
+  assert.deepEqual(readerQuery.state.filter, { publicationRange: rolling })
+  const read = () => readerStream({ scope: 'all', filter: readerQuery.state.filter, limit: 10 })
+  const ids = async () => (await browse(browseQuery.state.filter)).stories.map((s) => s.id)
+  const first = read()
+  assert.deepEqual(await ids(), [3])
+  assert.deepEqual(
+    first.stories.map((s) => s.id),
+    [3],
+  )
+  const { through, filter } = first.counts!
+  assert.deepEqual(filter.publicationRange, { from, until })
+  now += day
+  assert.deepEqual(await ids(), [2])
+  assert.deepEqual(
+    read().stories.map((s) => s.id),
+    [2],
+  )
+  assert.deepEqual(markReaderRead({ scope: 'all', through, filter }).marked, [3])
+  assert.equal(story(2)?.seen, 0)
+  for (const { id } of [browseQuery, readerQuery]) await execute('remove_query', { id })
+})
+
+test('run_query keeps Reader pages in one window and refreshes it on the next run', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  ingest(1, [entry(1, 0.25), entry(2, 0.75)])
+  ingest(2, [entry(3, 0.5)])
+  const saved = await execute('save_query', {
+    name: 'Latest from Quiet',
+    state: { mode: 'reader', scope: 1, filter: { publicationRange: { from: now - day } } },
+  })
+  const [query] = info().savedQueries
+  assert.deepEqual(saved, query)
+  const runPage = (args: object) =>
+    execute('run_query', args) as Promise<{ stories: { id: number }[]; next: object }>
+  const first = await runPage({ id: query.id, limit: 1 })
+  assert.deepEqual(
+    first.stories.map((s) => s.id),
+    [1],
+  )
+  ingest(1, [entry(4, 0.5)])
+  now += day
+  ingest(1, [entry(5)])
+  const last = await runPage(first.next)
+  assert.deepEqual(
+    last.stories.map((s) => s.id),
+    [2],
+  )
+  assert.equal(last.next, undefined)
+  const fresh = await runPage({ id: query.id })
+  assert.deepEqual(
+    fresh.stories.map((s) => s.id),
+    [5],
+  )
+  assert.equal(story(1)?.seen, 0)
+  await execute('remove_query', { id: query.id })
+})
+
+test('saved one-sided sliders keep the opposite end open and bar selections stay fixed', async (t) => {
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const from = now - day
+  const until = now - day / 2
+  for (const [filter, expected] of [
+    [{ publicationRange: { from } }, { publicationRange: { fromAgoMs: day } }],
+    [{ publicationRange: { until } }, { publicationRange: { untilAgoMs: day / 2 } }],
+    [
+      { since: from, before: until },
+      { since: from, before: until },
+    ],
+  ]) {
+    await execute('save_query', { name: 'Window', state: { mode: 'browse', filter } })
+    const [saved] = info().savedQueries
+    assert.deepEqual(saved.state.filter, expected)
+    await execute('remove_query', { id: saved.id })
+  }
+})
+
 test('Reader Explore filters the list, tree and bulk read selection before pagination', async () => {
   const { readerStream, markReaderRead } = await import('../server/reader.ts')
   ingest(1, [entry(1), entry(2, 1), entry(3, 10)])

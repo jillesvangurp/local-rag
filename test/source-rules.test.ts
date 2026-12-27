@@ -309,7 +309,7 @@ test('saved queries retain full browse and Reader filters, and resolve against n
       minPriority: 3,
       minReadPriority: 'skim',
       publishedHours: 24,
-      publicationRange: { from: 100, until: 200 },
+      publicationRange: { fromAgoMs: 200, untilAgoMs: 100 },
       minSeconds: 30,
       maxSeconds: 600,
       minScores: { evidence: 60 },
