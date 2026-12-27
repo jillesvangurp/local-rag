@@ -20,8 +20,7 @@ export function readEntry(): Entry {
     }
     return entry
   }
-  const filter: Filter = { view: 'home', minPriority: Number(localStorage.getItem('minimum')) || 1 }
-  if (location.hash === '#all') filter.view = 'all'
+  const filter: Filter = { view: 'all', minPriority: Number(localStorage.getItem('minimum')) || 1 }
   let place: Place | undefined
   if (location.hash === '#sync') place = { page: 'Sync dashboard' }
   if (location.hash === '#news-map') place = { page: 'News Map' }

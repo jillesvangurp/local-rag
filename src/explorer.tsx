@@ -1,5 +1,5 @@
 import { publicationBounds, rollingRange } from '../server/publication-range.ts'
-import { useState, useRef } from 'react'
+import { useId, useState, useRef } from 'react'
 import { ChartNoAxesColumn, ChevronDown, Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { browseMode } from '../server/browse-mode.ts'
 import type { Filter, Page, Library } from './client.ts'
@@ -43,7 +43,8 @@ export function Timeline({
   const binLabel = (i: number) =>
     stamp(start + i * step) + ' – ' + stamp(Math.min(end, start + (i + 1) * step))
   const detail = (i: number) => binLabel(i) + ' · ' + values[i].toLocaleString() + ' ' + unit
-  const days = end - start > 24 * hour
+  // The exclusive upper bound includes the current millisecond.
+  const days = end - start > 24 * hour + 1
   const active = hover ?? selected
   return (
     <div className="plot">
@@ -90,6 +91,42 @@ const periods = [
   [720, '30d'],
   [0, 'All time'],
 ] as const
+function periodLabel(hours: number) {
+  return periods.find(([value]) => value === hours)?.[1] ?? hours + 'h'
+}
+
+function relativeTime(ms: number) {
+  if (!ms) return 'Now'
+  const seconds = Math.max(1, Math.round(Math.abs(ms) / 1000))
+  const minutes = seconds < 3600 ? Math.floor(seconds / 60) : Math.round(seconds / 60)
+  const duration = [
+    minutes >= 1440 && Math.floor(minutes / 1440) + 'd',
+    minutes % 1440 >= 60 && Math.floor((minutes % 1440) / 60) + 'h',
+    minutes % 60 && (minutes % 60) + 'm',
+    seconds < 3600 && seconds % 60 && (seconds % 60) + 's',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return ms > 0 ? duration + ' ago' : 'In ' + duration
+}
+
+export function publicationLabel(filter: Filter, showPreset = false) {
+  const { publishedHours, publicationRange, since, before } = filter
+  const preset = publishedHours && periodLabel(publishedHours)
+  const { fromAgoMs, untilAgoMs, from = since, until = before } = publicationRange ?? {}
+  if (fromAgoMs === undefined && untilAgoMs === undefined && from === undefined && until === undefined)
+    return preset ? 'Past ' + preset : 'All time'
+  const fixed = (time: number) => new Date(time).toLocaleString()
+  function edge(age: number | undefined, date: number | undefined, fallback: string) {
+    if (age !== undefined) return relativeTime(age)
+    return date === undefined ? fallback : fixed(date)
+  }
+  const start = edge(fromAgoMs, from, preset ? preset + ' ago' : 'Oldest')
+  const end = edge(untilAgoMs, until, 'Now')
+  const context = showPreset && preset && fromAgoMs !== undefined ? ' (' + preset + ' preset)' : ''
+  return start + ' – ' + end + context
+}
+
 type Bounds = NonNullable<Filter['publicationRange']>
 function PublishedRange({
   facets,
@@ -101,6 +138,7 @@ function PublishedRange({
   change: (filter: Filter) => void
 }) {
   const { start, end, step } = facets
+  const selectionId = useId()
   const [draft, setDraft] = useState<Bounds>()
   const applied = publicationBounds(filter.publicationRange ?? {}, facets.now)
   const range = draft ?? applied
@@ -112,9 +150,17 @@ function PublishedRange({
   const right = useRef<HTMLInputElement>(null)
   const drag = useRef<{ side: 'from' | 'until'; offset: number }>(undefined)
   const tick = Math.max(1, Math.min(hour * 6, Math.round(span / 288)))
-  const lower =
-    range.from === undefined && !filter.publishedHours && !filter.since ? 'Oldest' : stamp(low)
-  const upper = range.until === undefined && !filter.before ? 'Now' : stamp(high)
+  const oldest = range.from === undefined && !filter.publishedHours && filter.since === undefined
+  const throughNow = range.until === undefined && filter.before === undefined
+  const lower = oldest ? 'Oldest' : stamp(low)
+  const upper = throughNow ? 'Now' : stamp(high)
+  const fixedDates = filter.since !== undefined || filter.before !== undefined
+  const selection = fixedDates
+    ? 'Fixed dates'
+    : publicationLabel({
+        publishedHours: filter.publishedHours,
+        publicationRange: rollingRange(range, facets.now),
+      })
   function move(side: 'from' | 'until', time: number) {
     const next = { ...range }
     if (side === 'from')
@@ -202,6 +248,7 @@ function PublishedRange({
               type="range"
               aria-label={first ? 'Minimum publication time' : 'Maximum publication time'}
               aria-valuetext={first ? lower : upper}
+              aria-describedby={selectionId}
               min={start}
               max={end}
               value={value}
@@ -226,7 +273,8 @@ function PublishedRange({
       </div>
       <div className="time-labels">
         <span>{lower}</span>
-        <span>{upper}</span>
+        <strong id={selectionId}>{selection}</strong>
+        <span>{throughNow && !oldest ? stamp(facets.now) : upper}</span>
       </div>
     </>
   )
@@ -236,16 +284,23 @@ const levels = ['avoid', 'skim', 'read', 'lead'] as const
 const labels = { avoid: 'Low interest', skim: 'Skim', read: 'Read', lead: 'Read first' }
 const thresholds = ['All', 'Skim or higher', 'Read or higher', 'Read first']
 
+export function storyPriorityLabel(filter: Filter, draft?: number) {
+  if (draft === undefined && filter.readPriority) return labels[filter.readPriority] + ' only'
+  return thresholds[draft ?? levels.indexOf(filter.minReadPriority ?? 'avoid')]
+}
+
 export function StoryExplorer({
   saveQuery,
-  sources,
+  library,
+  exploreAll,
   facets,
   filter,
   go,
   loading,
   reader = false,
 }: {
-  sources: Library['sources']
+  library?: Library
+  exploreAll?: () => void
   facets: Page['facets']
   filter: Filter
   go: (filter: Filter) => void
@@ -253,13 +308,14 @@ export function StoryExplorer({
   saveQuery: () => void
   reader?: boolean
 }) {
+  const sources = library?.sources ?? []
   const storageKey = reader ? 'readerExplore' : 'explore'
   const [open, expand] = useState(localStorage.getItem(storageKey) !== 'closed')
   const [draft, setDraft] = useState<number>()
   const dragging = useRef(false)
   const minimum = draft ?? levels.indexOf(filter.readPriority ?? filter.minReadPriority ?? 'avoid')
   const exact = draft === undefined ? filter.readPriority : undefined
-  const priorityLabel = exact ? labels[exact] + ' only' : thresholds[minimum]
+  const priorityLabel = storyPriorityLabel(filter, draft)
   const hidden = reader ? !!filter.hideRead : browseMode(filter).hideRead
   const sourceList = !!(filter.source || filter.shelf)
   const change = (f: Filter) => go({ ...filter, ...f })
@@ -271,30 +327,10 @@ export function StoryExplorer({
       publicationRange: undefined,
     })
   }
-  const range =
-    filter.before && filter.since
-      ? stamp(filter.since) + ' – ' + stamp(filter.before)
-      : filter.since
-        ? 'Since ' + stamp(filter.since)
-        : filter.before
-          ? 'Before ' + stamp(filter.before)
-          : ''
-  const bounds =
-    filter.publicationRange && facets
-      ? publicationBounds(filter.publicationRange, facets.now)
-      : undefined
-  const windowHours = range || bounds ? undefined : filter.publishedHours || 0
-  const summary =
-    bounds && facets
-      ? [
-          bounds.from ?? (filter.publishedHours || filter.since ? facets.start : undefined),
-          bounds.until ?? filter.before,
-        ]
-          .map((t, i) => (t ? stamp(t) : i ? 'Now' : 'Oldest'))
-          .join(' – ')
-      : filter.publishedHours
-        ? 'Past ' + periods.find(([hours]) => hours === filter.publishedHours)?.[1]
-        : range
+  const customDates =
+    filter.publicationRange || filter.since !== undefined || filter.before !== undefined
+  const windowHours = customDates ? undefined : filter.publishedHours || 0
+  const summary = customDates || filter.publishedHours ? publicationLabel(filter) : ''
   function reset() {
     if (reader) return go({})
     const { view, source, shelf, query, topic, area, thread } = filter
@@ -357,6 +393,11 @@ export function StoryExplorer({
         <button className="clear" onClick={saveQuery}>
           Save query
         </button>
+        {exploreAll && (
+          <button className="clear" onClick={exploreAll}>
+            Explore all stories
+          </button>
+        )}
         <button className="clear" onClick={reset}>
           <RotateCcw />
           Reset all
@@ -368,7 +409,7 @@ export function StoryExplorer({
             <div>
               <div className="chart-head">
                 <h3>Published</h3>
-                {(bounds || range) && (
+                {customDates && (
                   <button className="clear" onClick={() => within(0)}>
                     Clear dates
                   </button>
@@ -455,13 +496,15 @@ export function StoryExplorer({
               />
             </div>
           </div>
-          <TagFilter
-            aggregate
-            filter={filter}
-            sources={sources}
-            tags={facets?.tagCounts || []}
-            go={go}
-          />
+          {library && (
+            <TagFilter
+              aggregate
+              filter={filter}
+              library={library}
+              tags={facets?.tagCounts || []}
+              go={go}
+            />
+          )}
         </>
       )}
       {!open && (

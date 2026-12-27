@@ -850,6 +850,31 @@ dialog {
   }
 }
 
+.sidebar-tools svg:last-child {
+  margin-left: auto;
+  width: 15px;
+}
+.saved-query + .sidebar-tools {
+  margin-top: 12px;
+}
+.query-summary {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.query-summary > div {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr);
+  gap: 8px;
+}
+.query-summary dt {
+  color: var(--quiet);
+}
+.query-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .saved-query {
   display: flex;
   align-items: center;

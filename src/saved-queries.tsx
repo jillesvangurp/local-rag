@@ -1,10 +1,74 @@
 import { useState } from 'react'
 import { PenLine, Tags } from 'lucide-react'
-import type { Library } from './client.ts'
+import { browseMode } from '../server/browse-mode.ts'
+import { newsSections, types, type Filter, type Library } from './client.ts'
 import { localeSelection, tagLabel, tagType } from './controls.tsx'
+import { gradeNames } from './desk.tsx'
+import { publicationLabel, storyPriorityLabel } from './explorer.tsx'
+import { readerScopeLabel } from './reader.tsx'
 
 type SavedQuery = Library['savedQueries'][number]
 export type Query = SavedQuery['state']
+
+export const viewNames = {
+  all: 'All stories',
+  home: 'For you',
+  quiet: 'Never miss',
+  discover: 'Discover',
+  history: 'History',
+  media: 'Media',
+}
+
+function querySummary(state: Query, sources: Library['sources']) {
+  const f: Filter = state.filter
+  const sections = { ...newsSections, nonlocal: 'Non-local', general: 'General' }
+  const view =
+    state.mode === 'reader'
+      ? 'Rag Reader · ' + readerScopeLabel(state.scope, sources)
+      : [
+          viewNames[f.view ?? 'home'],
+          f.shelf,
+          f.source && readerScopeLabel(f.source, sources),
+          f.category && types[f.category],
+          f.section && sections[f.section],
+          f.area,
+          f.topic,
+          f.thread && 'Thread ' + f.thread,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+  const hideRead = state.mode === 'reader' ? f.hideRead : browseMode(f).hideRead
+  const scores = (values: Filter['minScores'], sign: string) =>
+    Object.entries(values ?? {}).map(
+      ([key, value]) => gradeNames[key as keyof typeof gradeNames] + sign + value,
+    )
+  const filters = [
+    hideRead && 'Unread only',
+    f.language &&
+      'Article language · ' +
+        (f.language === 'und' ? 'Unknown' : tagLabel({ type: 'language', value: f.language })),
+    f.minSeconds && 'Media ≥ ' + f.minSeconds / 60 + ' min',
+    f.maxSeconds && 'Media ≤ ' + f.maxSeconds / 60 + ' min',
+    f.resume && 'Media in progress',
+    f.annotated && 'With notes',
+    ...scores(f.minScores, ' ≥ '),
+    ...scores(f.maxScores, ' ≤ '),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return [
+    ['View', view],
+    ['Search', f.query],
+    ['Published', publicationLabel(f, true)],
+    ['Story priority', (f.readPriority || f.minReadPriority) && storyPriorityLabel(f)],
+    [
+      'Source priority',
+      f.minPriority && f.minPriority > 1 && (f.minPriority === 5 ? '5 only' : f.minPriority + ' and up'),
+    ],
+    ['Filters', filters],
+    ['Order', f.latest ? 'Newest first' : f.oldest ? 'Oldest first' : undefined],
+  ] as const
+}
 
 // The server orders fields by schema, while the UI adds them in interaction order.
 export function queryKey(query: Query) {
@@ -84,11 +148,16 @@ export function QueryForm({
         Query name
         <input name="name" autoFocus required maxLength={100} defaultValue={saved?.name} />
       </label>
-      <p>
-        Saves the {state.mode === 'reader' ? 'Rag Reader' : 'story'} view with all applied filters and
-        priorities.
-        {filter.publicationRange && ' The publication range moves with the current time.'}
-      </p>
+      <dl className="query-summary">
+        {querySummary(state, sources).map(([label, value]) =>
+          value ? (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ) : null,
+        )}
+      </dl>
       <div className="tagline">
         {[included, filter.excludeTags ?? []].map((tags, excluded) =>
           tags.map((tag, i) => (

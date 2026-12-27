@@ -3,7 +3,7 @@ import type { Tag, TypedTag } from '../server/tag-types.ts'
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
 import { browseMode } from '../server/browse-mode.ts'
 import { Rules, type OpenRules } from './rules.tsx'
-import { SavedQueries, QueryForm, queryKey, type Query } from './saved-queries.tsx'
+import { SavedQueries, QueryForm, queryKey, viewNames, type Query } from './saved-queries.tsx'
 import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
 import { DiscoverSources } from './discover.tsx'
@@ -32,7 +32,7 @@ import {
   Newspaper,
   Compass,
   Star,
-  History,
+  Wrench,
   Settings2,
   Settings,
   Check,
@@ -119,13 +119,6 @@ function MapLoadError() {
 // fetches the current asset URLs and clears the browser's failed import.
 const SyncDashboard = lazy(() => import('./sync-dashboard.tsx'))
 const NewsMap = lazy(() => import('./news-map.tsx').catch(() => ({ default: MapLoadError })))
-const nav = [
-  ['all', 'All stories', Layers],
-  ['home', 'For you', Newspaper],
-  ['quiet', 'Never miss', Star],
-  ['discover', 'Discover', Compass],
-  ['history', 'History', History],
-] as const
 const classIcons = [Globe2, PenLine, MessagesSquare, ScrollText, Clapperboard, Headphones]
 const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 function Photo({ s, grid = false }: { s: Card; grid?: boolean }) {
@@ -267,6 +260,7 @@ function App() {
   const [expanded, expand] = useState<string[]>([])
   const [sourceQuery, findSource] = useState('')
   const [side, toggle] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [current, focusStory] = useState<Card>()
   const [article, read] = useState<Article>()
   const [refreshing, spin] = useState(false)
@@ -309,8 +303,7 @@ function App() {
         filter.topic ||
         selected?.name ||
         filter.shelf ||
-        nav.find(([v]) => v === filter.view)?.[1] ||
-        'Stories')
+        (filter.view ? viewNames[filter.view] : 'Stories'))
   const issue = useNewspaper(paper, filter.minPriority, lib?.areas)
   const sequence = mapping ? mapStories : paper ? issue.stories : page.stories
   const index = sequence.findIndex((s) => s.id === current?.id)
@@ -549,9 +542,9 @@ function App() {
       if (name === 'follow') {
         toast('Following ' + res.name + ' · ' + res.added + ' stories')
         if (readerMode) selectStream('all')
-        else go({ view: 'home' })
+        else go({ view: 'all' })
       } else toast('Library updated')
-      if (name === 'topic' && filter.topic) go({ view: 'home' })
+      if (name === 'topic' && filter.topic) go({ view: 'all' })
       if (paper && name === 'edit_source' && ('newsSection' in args || 'shelf' in args)) issue.reload()
       update()
     } catch (e) {
@@ -817,87 +810,70 @@ function App() {
     function standardNav() {
       return (
         <nav>
-          {nav.map(([key, label, Icon]) => (
-            <button
-              key={key}
-              className={
-                (discovering && key === 'discover') ||
-                (!place &&
-                  !activeQuery &&
-                  filter.view === key &&
-                  !filter.area &&
-                  !filter.shelf &&
-                  !filter.source &&
-                  !filter.topic &&
-                  !filter.query)
-                  ? 'active'
-                  : ''
-              }
-              onClick={() => (key === 'discover' ? visit({ page: 'Discover' }) : go({ view: key }))}
-            >
-              <Icon />
-              {label}
-              {key === 'quiet' && !!lib?.quiet && <small>{lib.quiet}</small>}
-            </button>
-          ))}
-          <button onClick={() => selectStream('all')}>
-            <Rss /> {readerName}
-          </button>
-          {savedQueries}
-          <div className="section">Explore</div>
-          <button className={shared ? 'active' : ''} onClick={() => visit({ page: 'Shared links' })}>
-            <Link2 />
-            Shared links
-          </button>
-          <button className={paper ? 'active' : ''} onClick={() => visit({ page: 'Newspaper' })}>
-            <Newspaper />
-            Newspaper
+          <button
+            className={
+              allStories && !activeQuery && !filter.area && !filter.topic && !filter.thread
+                ? 'active'
+                : ''
+            }
+            onClick={() => go({ view: 'all' })}
+          >
+            <Layers /> All stories
           </button>
           <button className={mapping ? 'active' : ''} onClick={() => visit({ page: 'News Map' })}>
             <MapIcon />
             News Map
           </button>
-          {pages.map(([label, Icon]) => (
-            <button
-              key={label}
-              className={place?.page === label ? 'active' : ''}
-              onClick={() => visit({ page: label })}
-            >
-              <Icon />
-              {label}
-            </button>
-          ))}
+          <button onClick={() => selectStream('all')}>
+            <Rss /> {readerName}
+          </button>
+          {savedQueries}
           <button
-            className={place?.page === 'Sync dashboard' ? 'active' : ''}
-            onClick={() => visit({ page: 'Sync dashboard' })}
+            className="sidebar-tools"
+            aria-expanded={toolsOpen}
+            onClick={() => setToolsOpen(!toolsOpen)}
           >
-            <Activity /> Sync dashboard
+            <Wrench /> Tools {toolsOpen ? <ChevronDown /> : <ChevronRight />}
           </button>
-          <button onClick={() => openRules()}>
-            <ListFilter />
-            Rules
-          </button>
-          <div className="section">
-            Local news
-            <button title="Manage areas" onClick={manageAreas}>
-              <Plus />
-            </button>
-          </div>
-          {lib?.areas.map(({ name }) => (
-            <button
-              key={name}
-              className={!place && filter.area === name ? 'active' : ''}
-              onClick={() => go({ view: 'home', category: 'news', section: 'local', area: name })}
-            >
-              <MapPin />
-              <span>{name}</span>
-            </button>
-          ))}
-          {!lib?.areas.length && (
-            <button onClick={manageAreas}>
-              <MapPin />
-              Add an area
-            </button>
+          {toolsOpen && (
+            <>
+              <button
+                className={discovering ? 'active' : ''}
+                onClick={() => visit({ page: 'Discover' })}
+              >
+                <Compass /> Discover sources
+              </button>
+              <button className={shared ? 'active' : ''} onClick={() => visit({ page: 'Shared links' })}>
+                <Link2 />
+                Shared links
+              </button>
+              <button className={paper ? 'active' : ''} onClick={() => visit({ page: 'Newspaper' })}>
+                <Newspaper />
+                Newspaper
+              </button>
+              {pages.map(([label, Icon]) => (
+                <button
+                  key={label}
+                  className={place?.page === label ? 'active' : ''}
+                  onClick={() => visit({ page: label })}
+                >
+                  <Icon />
+                  {label}
+                </button>
+              ))}
+              <button
+                className={place?.page === 'Sync dashboard' ? 'active' : ''}
+                onClick={() => visit({ page: 'Sync dashboard' })}
+              >
+                <Activity /> Sync dashboard
+              </button>
+              <button onClick={manageAreas}>
+                <MapPin /> Manage areas
+              </button>
+              <button onClick={() => openRules()}>
+                <ListFilter /> Rules
+              </button>
+            </>
           )}
           <div className="section">
             Topics
@@ -1016,7 +992,7 @@ function App() {
     return (
       <aside className={'sidebar ' + (side ? 'visible' : '')}>
         <div className="brand-row">
-          <button className="brand" onClick={() => go({ view: 'home' })}>
+          <button className="brand" onClick={() => go({ view: 'all' })}>
             <img alt="" src="/mark.svg" />
             Local Rag
           </button>
@@ -1236,35 +1212,12 @@ function App() {
       )
     if (shared) return <SharedLinks revision={revision} />
     if (paper) return <NewspaperPage issue={issue} open={open} manage={manageAreas} />
-    const discoveryHeader = (discovering || (!place && filter.view === 'discover')) && (
-      <>
-        <div className="heading">
-          <h1>Discover</h1>
-        </div>
-        <div className="filters">
-          <div className="tabs">
-            <button
-              className={discovering ? 'chosen' : ''}
-              aria-pressed={discovering}
-              onClick={() => visit({ page: 'Discover' })}
-            >
-              New sources
-            </button>
-            <button
-              className={!discovering ? 'chosen' : ''}
-              aria-pressed={!discovering}
-              onClick={() => go({ view: 'discover' })}
-            >
-              From my sources
-            </button>
-          </div>
-        </div>
-      </>
-    )
     if (discovering)
       return (
         <>
-          {discoveryHeader}
+          <div className="heading">
+            <h1>Discover sources</h1>
+          </div>
           <DiscoverSources nav={navigation} revision={revision} />
           <DiscoverMore nav={navigation} />
         </>
@@ -1285,29 +1238,27 @@ function App() {
     const order = filter.oldest ? 'oldest' : filter.latest || chronological ? 'latest' : 'rank'
     return (
       <>
-        {discoveryHeader || (
-          <div className="heading">
-            <h1>{title}</h1>
-            {home && <time>{date}</time>}
-            {filter.topic && (
-              <button
-                className="outline"
-                onClick={() => change('topic', { name: filter.topic, action: 'remove' })}
-              >
-                Untrack
-              </button>
-            )}
-            {filter.query && (
-              <button
-                className="outline"
-                onClick={() => change('topic', { name: filter.query, action: 'track' })}
-              >
-                <Plus />
-                Track topic
-              </button>
-            )}
-          </div>
-        )}
+        <div className="heading">
+          <h1>{title}</h1>
+          {home && <time>{date}</time>}
+          {filter.topic && (
+            <button
+              className="outline"
+              onClick={() => change('topic', { name: filter.topic, action: 'remove' })}
+            >
+              Untrack
+            </button>
+          )}
+          {filter.query && (
+            <button
+              className="outline"
+              onClick={() => change('topic', { name: filter.query, action: 'track' })}
+            >
+              <Plus />
+              Track topic
+            </button>
+          )}
+        </div>
         {selected && <DiscoverMore nav={navigation} source={selected.id} />}
         {selected && (
           <SourceRefresh
@@ -1481,7 +1432,12 @@ function App() {
         {filter.view !== 'history' ? (
           <StoryExplorer
             saveQuery={saveQuery}
-            sources={lib?.sources ?? []}
+            library={lib}
+            exploreAll={
+              allStories && !filter.topic && !filter.thread && !filter.area
+                ? undefined
+                : () => go({ view: 'all', minPriority: 1 })
+            }
             facets={page.facets}
             filter={filter}
             go={go}
@@ -1504,7 +1460,7 @@ function App() {
               <TagFilter
                 saveQuery={saveQuery}
                 filter={filter}
-                sources={lib.sources}
+                library={lib}
                 tags={lib.tagCounts}
                 go={go}
               />
@@ -1621,7 +1577,7 @@ function App() {
                 search('')
                 return visit({ page: 'Shared links' })
               }
-              go(query.trim() ? { query: query.trim(), view: 'all' } : { view: 'home' })
+              go({ view: 'all', query: query.trim() || undefined })
             }}
           >
             <Search />
@@ -1633,7 +1589,7 @@ function App() {
               onChange={(e) => search(e.target.value)}
             />
             {query ? (
-              <button type="button" onClick={() => go({ view: 'home' })}>
+              <button type="button" onClick={() => go({ view: 'all' })}>
                 <X />
               </button>
             ) : (
@@ -1696,7 +1652,10 @@ function App() {
             <div hidden={!!story}>
               <StoryExplorer
                 saveQuery={saveQuery}
-                sources={lib?.sources ?? []}
+                library={lib}
+                exploreAll={
+                  readerScope === 'all' ? undefined : () => visit({ page: readerName, scope: 'all' })
+                }
                 reader
                 facets={page.facets}
                 filter={place?.explore ?? {}}

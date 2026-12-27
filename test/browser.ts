@@ -40,6 +40,19 @@ run(
 run("update sources set newsroom='United States',shelf='YouTube',due=checked+3600000 where id=1")
 // Leave three unread stories and enough archive entries to cross two page boundaries.
 run('update stories set skipped=? where id > 3', Date.now())
+// Previously saved views must still work without their built-in shortcuts.
+for (const [view, name] of Object.entries({
+  home: 'My picks',
+  quiet: 'Priority inbox',
+  history: 'Previously read',
+  discover: 'Unfamiliar stories',
+})) {
+  run(
+    'insert into saved_queries(name,state) values(?,?)',
+    name,
+    JSON.stringify({ mode: 'browse', filter: { view, minPriority: view === 'quiet' ? 5 : 1 } }),
+  )
+}
 db.close()
 const PORT = String(42000 + Math.floor(Math.random() * 9000))
 const server = spawn(process.execPath, ['server/index.ts'], {
@@ -148,8 +161,22 @@ try {
     const showRead = exploreHeading.getByRole('button', { name: 'Show read', exact: true })
     const hideRead = exploreHeading.getByRole('button', { name: 'Hide read', exact: true })
     await rows.first().waitFor()
-    await showRead.waitFor()
-    assert.equal(await rows.count(), 3)
+    await hideRead.waitFor()
+    await page.getByRole('heading', { name: 'All stories', exact: true }).waitFor()
+    await exploreHeading.getByText('63 stories', { exact: true }).waitFor()
+    const sidebar = page.locator('nav')
+    assert.deepEqual((await sidebar.locator(':scope > button').allInnerTexts()).slice(0, 3), [
+      'All stories',
+      'News Map',
+      'Rag Reader',
+    ])
+    const openTool = async (name: string) => {
+      const tools = sidebar.getByRole('button', { name: 'Tools', exact: true })
+      if ((await tools.getAttribute('aria-expanded')) === 'false') await tools.click()
+      await sidebar.getByText(name, { exact: true }).click()
+    }
+    const previouslyRead = sidebar.getByText('Previously read', { exact: true })
+    const myPicks = sidebar.getByText('My picks', { exact: true })
     const youtube = page.getByTitle('Browse YouTube')
     assert.equal(await youtube.locator('small').innerText(), '3')
     assert.equal(await youtube.getAttribute('title'), 'Browse YouTube · 3 unread · 1 source')
@@ -157,7 +184,16 @@ try {
     await page.getByRole('button', { name: 'Refresh all' }).click()
     await page.getByText('1 of 3 sources · 1 new story').waitFor()
     await page.getByRole('button', { name: 'Hide refresh progress' }).click()
-    for (const label of ['Reading queue', 'Saved', 'Skipped'])
+    for (const label of [
+      'Reading queue',
+      'Saved',
+      'Skipped',
+      'For you',
+      'Never miss',
+      'Discover',
+      'History',
+      'Local news',
+    ])
       assert.equal(await page.locator('nav').getByText(label, { exact: true }).count(), 0)
     await page.getByTitle('Browse YouTube').click()
     const sort = page.getByLabel('Sort stories')
@@ -325,7 +361,7 @@ try {
     await rows.first().getByLabel('Already read').waitFor()
     await hideRead.click()
     await rows.first().getByText('Dispatch 2', { exact: true }).waitFor()
-    await page.locator('nav').getByText('Rules', { exact: true }).click()
+    await openTool('Rules')
     await dialog.getByRole('button', { name: /Sample/ }).click()
     await dialog.getByText(/1. Top story/).click()
     await page.setViewportSize({ width: 390, height: 820 })
@@ -354,7 +390,7 @@ try {
     await section.selectOption('technology')
     await rows.first().getByText('Technology', { exact: true }).waitFor()
     assert.equal(await page.locator('nav>button').first().innerText(), 'All stories')
-    const neverMiss = page.locator('nav>button').filter({ hasText: 'Never miss' })
+    const neverMiss = sidebar.getByText('Priority inbox', { exact: true })
     await neverMiss.click()
     await page.getByText('Choose your must-reads').waitFor()
     await page.locator('.tabs').getByText('News', { exact: true }).click()
@@ -365,11 +401,12 @@ try {
     await page.getByText('Choose your must-reads').waitFor()
     assert.equal(await rows.count(), 0)
     await page.getByTitle('Browse News').click()
+    await page.getByLabel('Minimum source priority', { exact: true }).selectOption('1')
     await page.locator('.news-filters').getByText('Technology').click()
     await rows.nth(2).getByText('Technology', { exact: true }).waitFor()
     await page.locator('.news-filters').getByText('Other news').click()
     await page.getByText('No results').waitFor()
-    await page.locator('nav').getByText('Newspaper').click()
+    await openTool('Newspaper')
     await page
       .locator('.newspaper section')
       .filter({ hasText: 'Technology' })
@@ -402,7 +439,7 @@ try {
     assert.equal(await rows.count(), 1)
     await page.locator('.news-filters').getByText('World & politics').click()
     await page.getByText('No results').waitFor()
-    await page.locator('nav').getByText('Newspaper').click()
+    await openTool('Newspaper')
     await page.locator('.newspaper h2').filter({ hasText: 'Central Valley' }).waitFor()
     await page.locator('.newspaper .headline').first().waitFor()
     await page.locator('.newspaper').getByText('Manage areas').click()
@@ -431,7 +468,7 @@ try {
     const requested = page.waitForResponse('**/api/tool/newspaper')
     await page.locator('.newspaper').getByText('Regenerate').click()
     await requested
-    await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    await previouslyRead.click()
     assert.equal(await page.locator('.hide-read').count(), 0)
     await page.getByTitle('Mark unread', { exact: true }).first().click()
     let tileRequests = 0
@@ -447,7 +484,7 @@ try {
       const original = await route.fetch({ postData: { ...args, brief: false } })
       return route.fulfill({ json: { ...(await original.json()), markdown: 'Requested briefing' } })
     })
-    await page.locator('nav').getByText('Morning edition', { exact: true }).click()
+    await openTool('Morning edition')
     await page.getByRole('button', { name: 'Write briefing' }).waitFor()
     assert.deepEqual(briefs, [false])
     await page.getByRole('button', { name: 'Write briefing' }).click()
@@ -462,7 +499,7 @@ try {
       .getByRole('alert')
       .getByText(/News Map couldn’t load/)
       .waitFor()
-    await page.locator('nav>button').filter({ hasText: 'Sync dashboard' }).click()
+    await openTool('Sync dashboard')
     const syncSearch = page.getByLabel('Search sync activity')
     await syncSearch.fill('nothinghere')
     await page.getByText('No matching sources.').waitFor()
@@ -505,6 +542,14 @@ try {
     await page.unroute('**/image/3')
     await page.locator('.explorer').getByText('24h').click()
     await page.getByText('23 stories', { exact: true }).waitFor()
+    const timeLabel = page.locator('.time-labels strong')
+    const summary = dialog.locator('.query-summary')
+    const saveButton = page.locator('.explorer').getByText('Save query', { exact: true })
+    assert.equal(await timeLabel.textContent(), 'Past 24h')
+    assert.match(await page.locator('.explorer .plot-axis span').first().innerText(), /\d:\d\d/)
+    await saveButton.click()
+    await summary.getByText('Past 24h').waitFor()
+    await dialog.getByLabel('Close dialog').click()
     const lower = page.getByLabel('Minimum publication time')
     const upper = page.getByLabel('Maximum publication time')
     const rail = page.locator('.time-range')
@@ -516,11 +561,16 @@ try {
       await page.mouse.move(bounds.x + (side === 'left' ? 8 : 24) + ratio * (bounds.width - 32), y, {
         steps: 10,
       })
+      assert.match(await timeLabel.innerText(), side === 'left' ? /ago – Now$/ : /ago – .*ago$/)
       await page.mouse.up()
     }
     await dragTime('left', 0.48)
     await page.getByText('12 stories', { exact: true }).waitFor()
     assert.equal(await upper.getAttribute('aria-valuetext'), 'Now')
+    const timePreview = await timeLabel.innerText()
+    await saveButton.click()
+    await summary.getByText(timePreview + ' (24h preset)', { exact: true }).waitFor()
+    await dialog.getByLabel('Close dialog').click()
     const ageMs = async (input: typeof lower) =>
       Number(await input.getAttribute('max')) - Number(await input.inputValue())
     const fromAge = await ageMs(lower)
@@ -536,6 +586,19 @@ try {
     await upper.press('End')
     await page.getByText('12 stories', { exact: true }).waitFor()
     await lower.press('Home')
+    await page.getByText('23 stories', { exact: true }).waitFor()
+    await page.locator('.explorer .plot-bars button:enabled').first().click()
+    await timeLabel.getByText('Fixed dates').waitFor()
+    await page.locator('.explorer').getByText('Updating…').waitFor({ state: 'hidden' })
+    const fixedDates = await rail
+      .locator('input')
+      .evaluateAll((handles: HTMLInputElement[]) =>
+        handles.map((h) => new Date(+h.value).toLocaleString()).join(' – '),
+      )
+    await saveButton.click()
+    await summary.getByText(fixedDates, { exact: true }).waitFor()
+    await dialog.getByLabel('Close dialog').click()
+    await page.locator('.explorer').getByText('24h').click()
     await page.getByText('23 stories', { exact: true }).waitFor()
     await page.locator('.explorer').getByText('#transport').click()
     await page.getByText('2 stories', { exact: true }).waitFor()
@@ -637,7 +700,11 @@ try {
     await page.getByText('Skim or higher').waitFor()
     const savedBounds = [await ageMs(lower), await ageMs(upper)]
     const savedStart = Number(await lower.inputValue())
-    await page.getByRole('button', { name: 'Save query', exact: true }).click()
+    const savedWindow = await timeLabel.innerText()
+    await saveButton.click()
+    await summary.getByText(savedWindow, { exact: true }).waitFor()
+    await summary.getByText('Skim or higher').waitFor()
+    await summary.getByText('2 and up').waitFor()
     await page.getByLabel('Query name').fill('Without transport')
     await page.locator('dialog').getByRole('button', { name: 'Save query', exact: true }).click()
     const savedQuery = page.locator('nav').getByText('Without transport', { exact: true })
@@ -713,7 +780,7 @@ try {
     await page.locator('.map-report').getByText(/Read/).waitFor()
     assert.equal(await page.getByLabel('Search map').inputValue(), 'Dispatch 2')
     assert.equal(tileRequests, 0)
-    await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    await previouslyRead.click()
     await page.getByTitle('Mark unread', { exact: true }).first().click()
     await page.getByTitle('Browse News').click()
     await page.locator('.tabs').getByText('Opinion').click()
@@ -728,7 +795,36 @@ try {
     await page.getByLabel('Add source tag').fill('Science')
     await page.getByLabel('Add source tag').press('Enter')
     await page.getByRole('button', { name: 'Remove tag science' }).waitFor()
+    // Narrow screens show just the first two shortcuts, one of each kind.
+    const shortcuts = page.locator('.facets .hint')
+    await shortcuts
+      .nth(0)
+      .filter({ hasText: /#transport/ })
+      .waitFor()
+    await shortcuts
+      .nth(1)
+      .filter({ hasText: /@science/ })
+      .waitFor()
     await page.locator('.filter-toggle').click()
+    const sourceTags = options.getByRole('group', { name: 'Source tags' })
+    await sourceTags.getByText('@science 63').waitFor()
+    await options.getByLabel('Exclude English', { exact: true }).click()
+    await exploreHeading.getByText('0 stories', { exact: true }).waitFor()
+    await sourceTags.getByText('@science 0').waitFor()
+    await options.getByText('#transport 0').waitFor()
+    await options.getByText('Sample 0').waitFor()
+    await cloudButton.click()
+    await tagSearch.fill('@sci')
+    await cloud.getByText('@science 0').waitFor()
+    assert.equal(await cloud.locator('.cloud-tag').count(), 1)
+    await exploreHeading.getByText('Explore all stories').click()
+    await cloud.getByText('@science 63').waitFor()
+    await page.goBack()
+    await cloud.getByText('@science 0').waitFor()
+    await tagSearch.fill('')
+    await groupedButton.click()
+    await page.getByLabel('Clear filter English').click()
+    await sourceTags.getByText('@science 63').waitFor()
     const tagColors = async () =>
       options
         .locator('[data-tag]')
@@ -763,7 +859,7 @@ try {
     await page.getByText('No results').waitFor()
     await page.getByText('Clear tags').click()
     await rows.first().waitFor()
-    await page.getByText('For you', { exact: true }).first().click()
+    await myPicks.click()
     await page.getByLabel('Minimum source priority', { exact: true }).selectOption('5')
     await page.getByText('Show all priorities').waitFor()
     await page.getByTitle('Manage sources').click()
@@ -825,7 +921,7 @@ try {
     await rows.nth(2).getByLabel('Already read').waitFor()
     await page.setViewportSize({ width: 1280, height: 720 })
     assert.equal(await rows.count(), 3)
-    assert.equal(await neverMiss.innerText(), 'Never miss')
+    assert.equal(await neverMiss.innerText(), 'Priority inbox')
     await sort.selectOption('latest')
     await page.locator('.tabs').getByText('Articles', { exact: true }).click()
     await hideRead.click()
@@ -836,7 +932,7 @@ try {
     assert.equal(await page.locator('.tabs .chosen').innerText(), 'Articles')
     await exploreHeading.getByText('Reset all').click()
     await page.getByText('You’re caught up').waitFor()
-    await page.getByRole('heading', { name: 'Never miss' }).waitFor()
+    await page.getByRole('heading', { name: 'Priority inbox' }).waitFor()
     await exploreHeading.getByRole('button', { name: 'Explore', exact: true }).click()
     await markSampleStories('unread')
     await page.getByTitle('Browse Blogs').click()
@@ -931,7 +1027,7 @@ try {
     assert.equal(await message.inputValue(), '')
     assert.equal(await page.locator('.chat .msg').count(), 0)
     await page.keyboard.press('Escape')
-    await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    await previouslyRead.click()
     await rows.first().waitFor()
     assert.equal(await rows.count(), 1)
     await page.getByTitle('Track topic').click()
@@ -980,7 +1076,7 @@ try {
       })
     })
     await page.context().route(newSite + '**', (route) => route.fulfill({ body: 'Publication' }))
-    await page.locator('nav').getByText('Discover', { exact: true }).click()
+    await openTool('Discover sources')
     await page.getByText('A field report').waitFor()
     assert.equal(await rows.count(), 0)
     assert.deepEqual(lastPreview, { url: feedUrl, unseenOnly: true })
@@ -1003,7 +1099,7 @@ try {
     await page.getByRole('button', { name: /No feed found.*Retry/ }).click()
     await preview.waitFor()
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'From my sources' }).click()
+    await sidebar.getByText('Unfamiliar stories', { exact: true }).click()
     await page.getByLabel('Sort stories').waitFor()
     await page.getByRole('button', { name: 'Add source', exact: true }).last().click()
     await page.getByText('Start with future posts only').waitFor()
@@ -1035,7 +1131,7 @@ try {
       ['Developing stories', 'Following'],
       ['Library report', 'Export OPML'],
     ]) {
-      await page.locator('nav button').filter({ hasText: section }).first().click()
+      await openTool(section)
       await page.getByText(marker, { exact: true }).first().waitFor()
       if (section === 'People & topics') {
         await page.getByLabel('Entity', { exact: true }).fill('Jo Díaz')
@@ -1052,14 +1148,14 @@ try {
         assert.equal(await page.getByLabel('Entity', { exact: true }).inputValue(), 'Jo Díaz')
       }
     }
-    await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    await previouslyRead.click()
     await rows.first().locator('h2').click()
     await page.getByText('Add a note').click()
     await page.getByLabel('Personal note').fill('Reading note')
     await page.getByText('Save note', { exact: true }).click()
     await page.getByText('Note saved').waitFor()
-    await page.getByText('Back to History').click()
-    await page.getByRole('heading', { name: 'History', exact: true }).waitFor()
+    await page.getByText('Back to Previously read').click()
+    await page.getByRole('heading', { name: 'Previously read', exact: true }).waitFor()
 
     const search = page.getByLabel('Search stories')
     await search.fill('Dispatch')
@@ -1102,7 +1198,7 @@ try {
     await rows.first().waitFor()
     assert.equal(await search.inputValue(), 'Dispatch')
     await page.goBack()
-    await page.getByRole('heading', { name: 'History', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Previously read', exact: true }).waitFor()
     assert.equal(await search.inputValue(), '')
     await page.goForward()
     await page.getByRole('heading', { name: 'Search results' }).waitFor()
@@ -1149,7 +1245,7 @@ try {
 
     await page.setViewportSize({ width: 390, height: 820 })
     await page.getByTitle('Menu', { exact: true }).click()
-    await page.locator('nav').getByText('Discover', { exact: true }).click()
+    await openTool('Discover sources')
     await page.getByText('A field report').waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.getByRole('button', { name: 'Preview & add' }).click()
@@ -1159,7 +1255,7 @@ try {
     await preview.waitFor({ state: 'hidden' })
     assert.equal(follows, 1)
     await page.getByTitle('Menu', { exact: true }).click()
-    await page.getByText('For you', { exact: true }).first().click()
+    await myPicks.click()
     await rows.first().waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.getByTitle('Menu', { exact: true }).click()
@@ -1169,7 +1265,7 @@ try {
     await rows.nth(59).waitFor()
     assert.deepEqual(offsets.slice(-2), [0, 30])
     await page.getByTitle('Menu', { exact: true }).click()
-    await page.locator('nav').getByText('Newspaper').click()
+    await openTool('Newspaper')
     await page.locator('.paper-index').waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     const social = new DatabaseSync(process.env.READER_DB)
@@ -1222,7 +1318,7 @@ try {
     )
     shared.close()
     await page.getByTitle('Menu', { exact: true }).click()
-    await page.locator('nav').getByText('Shared links').click()
+    await openTool('Shared links')
     const links = page.locator('.shared-link')
     await links.getByText('Robin · Mastodon').waitFor()
     await links.getByText('Kim · Bluesky').waitFor()
@@ -1280,8 +1376,12 @@ try {
     await explorerCard.getByText('2 stories', { exact: true }).waitFor()
     assert.equal(await headlines.count(), 2)
     await page.getByTitle('Edit query Without transport').click()
+    await summary.getByText(savedWindow, { exact: true }).waitFor()
     await page.getByLabel('Query name').fill('US subscriptions')
     await page.getByLabel('Replace with current filters').check()
+    await summary.getByText('Rag Reader · All items').waitFor()
+    await summary.getByText('All time').waitFor()
+    assert.equal(await summary.getByText(savedWindow).count(), 0)
     await page.locator('dialog').getByText('🇺🇸 en-US', { exact: false }).waitFor()
     await page.locator('dialog').getByText('Save changes').click()
     await page.getByTitle('Edit query US subscriptions').waitFor()
@@ -1292,7 +1392,8 @@ try {
     await page.getByTitle('Edit query US subscriptions').click()
     await page.getByText('Delete query', { exact: true }).click()
     await page.locator('dialog').getByText('Delete', { exact: true }).click()
-    await page.locator('.saved-query').waitFor({ state: 'detached' })
+    await page.getByTitle('Edit query US subscriptions').waitFor({ state: 'detached' })
+    assert.equal(await page.locator('.saved-query').count(), 4)
     await explorerCard.getByText('Reset all').click()
     await explorerCard.getByText('65 stories', { exact: true }).waitFor()
     await explorerCard.getByText('24h', { exact: true }).click()
@@ -1436,7 +1537,7 @@ try {
         '',
       )
     }
-    await page.locator('nav button').filter({ hasText: 'Library report' }).first().click()
+    await openTool('Library report')
     const download = page.waitForEvent('download')
     await page.getByRole('link', { name: 'Export with rules & settings' }).click()
     const exported = await download

@@ -538,8 +538,8 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
         <>
           <h2>Discovery mix</h2>
           <p>
-            Target shares for Discover → From my sources. Available stories determine the actual mix.
-            Shares must add up to 100.
+            Target shares for saved Discover queries. Available stories determine the actual mix. Shares
+            must add up to 100.
           </p>
           <form
             className="desk-controls"
@@ -568,10 +568,7 @@ function Profile({ lib, nav }: { lib: Library; nav: Nav }) {
             <button className="outline">Apply mix</button>
           </form>
           <h2>Quality filters</h2>
-          <p>
-            Applies to For you and Discover → From my sources. Priority 5 sources bypass these
-            thresholds.
-          </p>
+          <p>Applies to For you and Discover queries. Priority 5 sources bypass these thresholds.</p>
           <form
             className="desk-controls"
             onSubmit={(e) => {

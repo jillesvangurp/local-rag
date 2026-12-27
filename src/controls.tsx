@@ -177,25 +177,45 @@ const alphabetical = new Intl.Collator('en', {
   ignorePunctuation: true,
 })
 
+// Keep the current view's counts and ordering. The library supplies missing
+// choices, including subscriptions that have no retained stories yet.
+function availableTags(counts: Library['tagCounts'], library: Library) {
+  const options = new Map(counts.map((tag) => [tagKey(tag), tag]))
+  function include(tag: TypedTag) {
+    const key = tagKey(tag)
+    if (!options.has(key)) options.set(key, { ...tag, count: 0 })
+  }
+  library.tagCounts.forEach(include)
+  for (const source of library.sources) {
+    include({ type: 'publisher', value: String(source.id) })
+    include({ type: 'locale', value: source.locale })
+    include({ type: 'language', value: sourceLanguage(source.locale) })
+    for (const value of source.manualTags) include({ type: 'source', value })
+  }
+  return [...options.values()]
+}
+
 export function TagFilter({
   aggregate = false,
   saveQuery,
   filter,
   go,
-  tags,
-  sources,
+  tags: counts,
+  library,
 }: {
   filter: Filter
   go: (f: Filter) => void
   saveQuery?: () => void
   tags: Library['tagCounts']
-  sources: Library['sources']
+  library: Library
   aggregate?: boolean
 }) {
   const [expanded, toggle] = useState(false)
   const [query, search] = useState('')
   const [more, expand] = useState<TagType>()
   const [cloud, setCloud] = useState(() => localStorage.getItem('tagView') === 'cloud')
+  const sources = library.sources
+  const tags = expanded ? availableTags(counts, library) : counts
   const fixed = filter.view === 'quiet'
   const [level, setLevel] = useState(filter.minPriority || 1)
   useEffect(() => setLevel(filter.minPriority || 1), [filter.minPriority])
@@ -218,10 +238,18 @@ export function TagFilter({
         tagLabel(t, sources).toLowerCase().includes(term) ||
         (t.type === 'language' && t.value === term)),
   )
-  const hints = matches
-    .filter((t) => t.type === 'keyword' || t.type === 'source')
-    .sort((a, b) => b.count - a.count)
-    .slice(0, aggregate ? 8 : 4)
+  // Each type is already sorted by frequency. Alternate so popular keywords
+  // can't displace every source tag, even on screens with just two shortcuts.
+  const hints: Library['tagCounts'] = []
+  if (!expanded) {
+    const keywords = matches.filter((t) => t.type === 'keyword')
+    const labels = matches.filter((t) => t.type === 'source')
+    const limit = aggregate ? 8 : 4
+    for (let i = 0; i < limit && hints.length < limit; i++) {
+      if (keywords[i]) hints.push(keywords[i])
+      if (labels[i] && hints.length < limit) hints.push(labels[i])
+    }
+  }
   function add(tag: Tag, negate = false) {
     if (!tag) return
     const input = typeof tag === 'string' ? tag : { type: tag.type, value: tag.value }
@@ -237,7 +265,7 @@ export function TagFilter({
         key={tagKey(t)}
         className={cloud ? 'cloud-tag' : 'token'}
         data-tag={t.type}
-        style={cloud ? { fontSize: 13 + (17 * Math.log(t.count)) / Math.log(peak) } : undefined}
+        style={cloud ? { fontSize: 13 + (17 * Math.log1p(t.count)) / Math.log1p(peak) } : undefined}
       >
         <button onClick={() => add(t, negative)}>
           {name} <small>{t.count}</small>
@@ -340,7 +368,7 @@ export function TagFilter({
             <input
               aria-label="Filter by tag"
               maxLength={65}
-              placeholder="Find a tag or type −tag"
+              placeholder="Find a tag, @source tag or −tag"
               value={query}
               onChange={(e) => search(e.target.value)}
             />
@@ -397,7 +425,8 @@ export function TagFilter({
               )}
             </button>
             <small>
-              Select tags to match all. Click a selected tag to reverse it, or × to clear it.
+              {aggregate && 'Counts reflect this view. '}Select tags to match all. Click a selected tag
+              to reverse it, or × to clear it.
             </small>
           </div>
           {cloud ? (
@@ -418,7 +447,7 @@ export function TagFilter({
             tagTypes.map((type) => {
               const group = matches.filter((t) => t.type === type)
               if (!group.length) return null
-              const limit = type === 'publisher' ? 6 : 10
+              const limit = prefix || term ? group.length : type === 'publisher' ? 6 : 10
               return (
                 <div
                   className="tagline tag-options"

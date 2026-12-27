@@ -49,7 +49,7 @@ export function updateReaderCounts(counts: ReaderPage['counts'], old: Card, next
     counts.starredUnread + Number(next.unread && starred(next)) - Number(old.unread && starred(old))
   return { ...counts, unread, starredUnread }
 }
-function label(scope: ReaderScope, sources: Publisher[]) {
+export function readerScopeLabel(scope: ReaderScope, sources: Publisher[]) {
   if (scope === 'all') return 'All items'
   if (scope === 'starred') return 'Starred items'
   if (typeof scope === 'number') return sources.find((s) => s.id === scope)?.name ?? 'Subscription'
@@ -128,7 +128,7 @@ export function ReaderTree({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [enabled])
-  function link(value: ReaderScope, icon: React.ReactNode, name = label(value, sources)) {
+  function link(value: ReaderScope, icon: React.ReactNode, name = readerScopeLabel(value, sources)) {
     const n = unreadCount(value, sources, counts)
     return (
       <button
@@ -486,7 +486,7 @@ export function ReaderList({
                 {count.toLocaleString()} {counts?.matching ? 'matching ' : ''}
                 {count === 1 ? 'item' : 'items'}
               </strong>{' '}
-              in <strong>{label(scope, sources)}</strong> as read?
+              in <strong>{readerScopeLabel(scope, sources)}</strong> as read?
             </p>
             <button onClick={cancelMarkAll}>Cancel</button>
             <button
@@ -502,7 +502,7 @@ export function ReaderList({
           </div>
         ) : (
           <>
-            <h1>{label(scope, sources)}</h1>
+            <h1>{readerScopeLabel(scope, sources)}</h1>
             {!!count && <b>({count})</b>}
             <button
               ref={markButton}

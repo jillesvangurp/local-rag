@@ -385,8 +385,8 @@ export function Sources({
   return (
     <>
       <p>
-        For you shows up to 1, 3, 7 or 15 picks per source at levels 1–4. Only you can set 5 to keep
-        every unread item in Never miss. Reset restores the estimate.
+        Automatic source priority ranges from 1 to 4. Set a source to 5 to include it when you choose 5
+        only in All stories. Reset restores the estimate.
       </p>
       <div className="inline">
         <input
@@ -698,9 +698,8 @@ export function Settings({ lib, reload }: { lib: Library; reload: () => void }) 
       {(error || h?.error) && <p className="error">{error || h?.error}</p>}
       <h3>Reading history</h3>
       <p>
-        News leaves For you after 4 days and social posts after 2. Never miss keeps unread stories. Read
-        stories expire after 30 days, others after 90. Ratings extend retention to at least 180 days.
-        Stories with personal notes stay while the note is attached.
+        Read stories expire after 30 days, others after 90. Ratings extend retention to at least 180
+        days. Stories with personal notes stay while the note is attached.
       </p>
       <h3>Connect another assistant</h3>
       <p>Local MCP endpoint</p>
