@@ -1,4 +1,5 @@
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
+import { browseMode } from '../server/browse-mode.ts'
 import { Rules, type OpenRules } from './rules.tsx'
 import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
@@ -167,13 +168,15 @@ function Byline({ s }: { s: Card }) {
     </div>
   )
 }
-const explore = (f: Filter) => f.view === 'all' && !f.query && !f.source && !f.shelf
-async function firstPage(filter: Filter) {
-  const page = await tool<Page>('browse', explore(filter) ? { ...filter, aggregate: true } : filter)
-  if (page.stories.length || filter.view !== 'quiet') return page
-  // Leave the unfiltered inbox empty when the reader has caught up.
-  const filtered =
+function hasStoryFilters(filter: Filter) {
+  return !!(
     filter.category ||
+    filter.publishedHours ||
+    filter.publicationRange ||
+    filter.since ||
+    filter.before ||
+    filter.minReadPriority ||
+    filter.readPriority ||
     filter.tags?.length ||
     filter.excludeTags?.length ||
     filter.language ||
@@ -183,9 +186,16 @@ async function firstPage(filter: Filter) {
     filter.maxScores ||
     filter.resume ||
     filter.annotated
-  if (!filtered) return page
+  )
+}
+async function firstPage(filter: Filter) {
+  const browse = (f: Filter) => tool<Page>('browse', { ...f, aggregate: f.view !== 'history' })
+  const page = await browse(filter)
+  if (page.stories.length || filter.view !== 'quiet') return page
+  // Leave the unfiltered inbox empty when the reader has caught up.
+  if (!hasStoryFilters(filter)) return page
   const fallback: Filter = { ...filter, view: 'home', minPriority: 1 }
-  const broader = await tool<Page>('browse', fallback)
+  const broader = await browse(fallback)
   return broader.stories.length ? { ...broader, fallback } : page
 }
 
@@ -235,8 +245,8 @@ function App() {
   const [refreshing, spin] = useState(false)
   const [dense, layout] = useState(localStorage.getItem('view') === 'compact')
   const [cards, setCards] = useState(localStorage.getItem('allCards') === 'true')
-  const explorer = !place && explore(filter)
-  const grid = explorer && cards
+  const allStories = !place && filter.view === 'all' && !filter.query && !filter.source && !filter.shelf
+  const grid = allStories && cards
   const compact = dense && !grid
   const [revision, reload] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -1180,6 +1190,7 @@ function App() {
         />
       )
     const neverMiss = filter.view === 'quiet'
+    const { hideRead } = browseMode(filter)
     const needsSources = neverMiss && !lib?.sources.some((s) => s.priority === 5)
     const chronological = !!filter.source || ['all', 'media'].includes(filter.view || '')
     const order = filter.oldest ? 'oldest' : filter.latest || chronological ? 'latest' : 'rank'
@@ -1220,18 +1231,6 @@ function App() {
         )}
         {selected && (
           <div className="inline wrap sourcefilter">
-            <button
-              className={filter.unread ? 'tag' : ''}
-              onClick={() => go({ view: 'all', unread: true, source: selected.id })}
-            >
-              Unread
-            </button>
-            <button
-              className={!filter.unread ? 'tag' : ''}
-              onClick={() => go({ view: 'all', source: selected.id })}
-            >
-              All posts
-            </button>
             <button onClick={() => popup('sources', selected.name)}>Manage</button>
             <button onClick={() => openRules(selected.id)}>
               <ListFilter />
@@ -1340,10 +1339,10 @@ function App() {
             )}
             <div className="switch">
               <button
-                title={explorer ? 'List view' : 'Story view'}
+                title={allStories ? 'List view' : 'Story view'}
                 className={!compact && !grid ? 'chosen' : ''}
                 onClick={() => {
-                  if (explorer) {
+                  if (allStories) {
                     setCards(false)
                     localStorage.setItem('allCards', 'false')
                   }
@@ -1357,7 +1356,7 @@ function App() {
                 title="Compact view"
                 className={compact ? 'chosen' : ''}
                 onClick={() => {
-                  if (explorer) {
+                  if (allStories) {
                     setCards(false)
                     localStorage.setItem('allCards', 'false')
                   }
@@ -1367,7 +1366,7 @@ function App() {
               >
                 <Rows3 />
               </button>
-              {explorer && (
+              {allStories && (
                 <button
                   title="Grid view"
                   aria-pressed={grid}
@@ -1386,7 +1385,7 @@ function App() {
         {lib && filter.category === 'news' && (
           <NewsFilters areas={lib.areas} filter={filter} go={go} manage={manageAreas} />
         )}
-        {explorer ? (
+        {filter.view !== 'history' ? (
           <StoryExplorer facets={page.facets} filter={filter} go={go} loading={loading} />
         ) : (
           lib && <TagFilter filter={filter} tags={lib.tags} go={go} />
@@ -1402,15 +1401,14 @@ function App() {
             <h2>
               {!lib?.total
                 ? 'Start your reading list'
-                : explorer
+                : allStories
                   ? 'No results'
                   : needsSources
                     ? 'Choose your must-reads'
-                    : filter.category ||
-                        filter.tags?.length ||
-                        filter.excludeTags?.length ||
+                    : !hideRead ||
+                        hasStoryFilters(filter) ||
                         filter.query ||
-                        (filter.minPriority || 1) > 1
+                        (!neverMiss && (filter.minPriority || 1) > 1)
                       ? 'No results'
                       : 'You’re caught up'}
             </h2>
@@ -1425,7 +1423,7 @@ function App() {
               <button className="outline" onClick={() => go({ view: 'quiet' })}>
                 Show all {lib.quiet} unread
               </button>
-            ) : explorer && lib?.total ? (
+            ) : allStories && lib?.total ? (
               <button className="outline" onClick={() => go({ view: 'all', minPriority: 1 })}>
                 Clear all filters
               </button>

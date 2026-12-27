@@ -379,7 +379,7 @@ export const tools: Record<string, Tool> = {
     readerStream,
   ),
   browse: tool(
-    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. Use section world for world and politics, technology, local or other, or area for a followed place. minPriority filters sources. minReadPriority filters stories from avoid through skim, read and lead. readPriority selects one exact tier. hideRead hides read and visited stories. unread selects current unread items. Home and discover omit avoid from recommendations. The discover view ranks existing subscriptions. Use discover_sources and preview_feed for new publications. home ranks unread, quiet lists all priority 5 items, all lists stories newest first including read items.',
+    'Find stories by semantic query, tracked topic, source ID or class. Use category news for reporting, opinion for commentary, article for blogs and features. shelf filters publisher groups. Use section world for world and politics, technology, local or other, or area for a followed place. minPriority filters sources. minReadPriority filters stories from avoid through skim, read and lead. readPriority selects one exact tier. Use hideRead=true to hide read and visited stories or hideRead=false to include them. unread=true selects current unread items. Home and discover omit avoid from recommendations. The discover view ranks existing subscriptions. Use discover_sources and preview_feed for new publications. home, discover, quiet and media default to unread. quiet limits results to priority 5 sources. all lists stories newest first including read items.',
     filter,
     browse,
   ),

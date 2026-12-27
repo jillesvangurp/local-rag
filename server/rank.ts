@@ -1,4 +1,5 @@
 import { distinctArticles } from './story-identity.ts'
+import { browseMode } from './browse-mode.ts'
 import { buckets, readPriority, type Bucket } from './editorial.ts'
 import { gallery } from './bluesky.ts'
 import {
@@ -636,9 +637,8 @@ export async function browse(f: Filter = {}) {
     f,
     !f.source && view !== 'history',
   )
-  const feed = !f.source && !f.query && ['home', 'discover', 'quiet'].includes(view)
+  const { feed, currentOnly, hideRead } = browseMode(f)
   const mix = feed && !f.oldest && !f.latest
-  const currentOnly = !f.resume && (f.unread || feed || (view === 'media' && !f.query && !f.source))
   const chronological = f.latest || f.source || ['all', 'media'].includes(view)
   const recommend = feed && view !== 'quiet' && !f.thread && !f.topic && !f.tags?.length
   const chart = f.aggregate && !offset && !f.query
@@ -678,14 +678,14 @@ export async function browse(f: Filter = {}) {
     if (!s.publisher.active && !(view === 'all' && f.annotated)) return false
     if (s.publisher.priority < (f.minPriority ?? 1)) return false
     if (f.category && s.type !== f.category) return false
-    if (f.hideRead && isRead(s)) return false
+    if (hideRead && isRead(s)) return false
     if (f.section === 'general') {
       if (s.coverage?.section !== 'world' && s.coverage?.section !== 'other') return false
     } else if (f.section === 'nonlocal') {
       if (!s.coverage || s.coverage.section === 'local') return false
     } else if (f.section && s.coverage?.section !== f.section) return false
     if (f.area && !s.coverage?.areas.includes(f.area)) return false
-    if (currentOnly && (done(s) || expired(s))) return false
+    if (currentOnly && (s.skipped || expired(s))) return false
     if ((f.source && s.source !== f.source) || (f.topic && !match(s, topic))) return false
     if (
       (view === 'quiet' && s.publisher.priority !== 5) ||

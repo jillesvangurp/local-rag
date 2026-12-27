@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react'
 import { ChartNoAxesColumn, ChevronDown, Eye, EyeOff, RotateCcw } from 'lucide-react'
+import { browseMode } from '../server/browse-mode.ts'
 import type { Filter, Page } from './client.ts'
 import { TagFilter } from './controls.tsx'
 import './explore.css'
@@ -248,7 +249,8 @@ export function StoryExplorer({
   const minimum = draft ?? levels.indexOf(filter.readPriority ?? filter.minReadPriority ?? 'avoid')
   const exact = draft === undefined ? filter.readPriority : undefined
   const priorityLabel = exact ? labels[exact] + ' only' : thresholds[minimum]
-  const hidden = !!(filter.hideRead || filter.unread)
+  const hidden = reader ? !!filter.hideRead : browseMode(filter).hideRead
+  const sourceList = !!(filter.source || filter.shelf)
   const change = (f: Filter) => go({ ...filter, ...f })
   const within = (hours: number) => {
     change({
@@ -279,7 +281,23 @@ export function StoryExplorer({
       : filter.publishedHours
         ? 'Past ' + periods.find(([hours]) => hours === filter.publishedHours)?.[1]
         : range
-  const reset = () => go(reader ? {} : { view: 'all', minPriority: 1 })
+  function reset() {
+    if (reader) return go({})
+    const { view, source, shelf, query, topic, area, thread } = filter
+    go({
+      view,
+      source,
+      shelf,
+      query,
+      topic,
+      area,
+      thread,
+      category: area || shelf === 'News' ? 'news' : undefined,
+      section: area ? 'local' : undefined,
+      unread: sourceList || undefined,
+      minPriority: view === 'quiet' ? filter.minPriority : 1,
+    })
+  }
   const counts = facets?.readingDistribution ?? facets?.reading ?? {}
   const peak = Math.max(1, ...Object.values(counts))
   function setMinimum(value: number) {
@@ -305,7 +323,12 @@ export function StoryExplorer({
         </span>
         <button
           className={hidden ? 'hide-read active' : 'hide-read'}
-          onClick={() => change({ hideRead: !hidden, unread: undefined })}
+          onClick={() =>
+            change({
+              hideRead: !hidden,
+              unread: !hidden && sourceList && !filter.resume ? true : undefined,
+            })
+          }
         >
           {hidden ? <Eye /> : <EyeOff />}
           {hidden ? 'Show read' : 'Hide read'}

@@ -144,7 +144,11 @@ try {
     })
     await page.goto('http://127.0.0.1:' + PORT + '/')
     const rows = page.locator('article')
+    const exploreHeading = page.locator('.explore-heading')
+    const showRead = exploreHeading.getByRole('button', { name: 'Show read', exact: true })
+    const hideRead = exploreHeading.getByRole('button', { name: 'Hide read', exact: true })
     await rows.first().waitFor()
+    await showRead.waitFor()
     assert.equal(await rows.count(), 3)
     const youtube = page.getByTitle('Browse YouTube')
     assert.equal(await youtube.locator('small').innerText(), '3')
@@ -253,6 +257,15 @@ try {
     await rows.first().getByText('Dispatch 1', { exact: true }).waitFor()
     await sort.selectOption('oldest')
     await rows.first().getByText('Dispatch 3', { exact: true }).waitFor()
+    await showRead.click()
+    await rows.first().getByText('Dispatch 63', { exact: true }).waitFor()
+    assert.equal(await sort.inputValue(), 'oldest')
+    await hideRead.click()
+    await rows.first().getByText('Dispatch 3', { exact: true }).waitFor()
+    await page.goBack()
+    await rows.first().getByText('Dispatch 63', { exact: true }).waitFor()
+    await page.goBack()
+    await rows.first().getByText('Dispatch 3', { exact: true }).waitFor()
     await page.goBack()
     await rows.first().getByText('Dispatch 1', { exact: true }).waitFor()
     assert.equal(await sort.inputValue(), 'latest')
@@ -307,6 +320,10 @@ try {
     await dialog.getByText('Save rules').click()
     await dialog.getByText('Rules saved').waitFor()
     await page.keyboard.press('Escape')
+    await rows.first().getByText('Dispatch 2', { exact: true }).waitFor()
+    await showRead.click()
+    await rows.first().getByLabel('Already read').waitFor()
+    await hideRead.click()
     await rows.first().getByText('Dispatch 2', { exact: true }).waitFor()
     await page.locator('nav').getByText('Rules', { exact: true }).click()
     await dialog.getByRole('button', { name: /Sample/ }).click()
@@ -404,6 +421,7 @@ try {
     await page.locator('.newspaper').getByText('Regenerate').click()
     await requested
     await page.locator('nav>button').filter({ hasText: 'History' }).click()
+    assert.equal(await page.locator('.hide-read').count(), 0)
     await page.getByTitle('Mark unread', { exact: true }).first().click()
     let tileRequests = 0
     await page.route('https://tile.openstreetmap.org/**', (route) => {
@@ -650,6 +668,45 @@ try {
     await page.locator('.news-filters').getByText('World & politics').click()
     await page.getByText('Show all 3 unread').click()
     await rows.nth(2).waitFor()
+    async function markSampleStories(action: 'read' | 'unread') {
+      for (const id of [1, 2, 3]) {
+        const response = await page.request.post('http://127.0.0.1:' + PORT + '/api/tool/feedback', {
+          data: { id, action },
+        })
+        assert.ok(response.ok())
+      }
+    }
+    await markSampleStories('read')
+    await page.reload()
+    await page.getByText('You’re caught up').waitFor()
+    await page.setViewportSize({ width: 390, height: 820 })
+    assert.ok(await showRead.isVisible())
+    assert.equal(
+      await page
+        .locator('.empty')
+        .getByText(/show read/i)
+        .count(),
+      0,
+    )
+    await exploreHeading.getByRole('button', { name: 'Explore', exact: true }).click()
+    await showRead.click()
+    await rows.nth(2).getByLabel('Already read').waitFor()
+    await page.setViewportSize({ width: 1280, height: 720 })
+    assert.equal(await rows.count(), 3)
+    assert.equal(await neverMiss.innerText(), 'Never miss')
+    await sort.selectOption('latest')
+    await page.locator('.tabs').getByText('Articles', { exact: true }).click()
+    await hideRead.click()
+    await page.getByText('No results').waitFor()
+    await showRead.click()
+    await rows.first().getByText('Dispatch 1', { exact: true }).waitFor()
+    assert.equal(await sort.inputValue(), 'latest')
+    assert.equal(await page.locator('.tabs .chosen').innerText(), 'Articles')
+    await exploreHeading.getByText('Reset all').click()
+    await page.getByText('You’re caught up').waitFor()
+    await page.getByRole('heading', { name: 'Never miss' }).waitFor()
+    await exploreHeading.getByRole('button', { name: 'Explore', exact: true }).click()
+    await markSampleStories('unread')
     await page.getByTitle('Browse Blogs').click()
     assert.equal(await page.getByLabel('Minimum source priority', { exact: true }).inputValue(), '5')
     await page.locator('article h2').first().getByText('Dispatch 1', { exact: true }).waitFor()

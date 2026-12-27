@@ -8,7 +8,7 @@ const { db, run, ingest, story, day } = await import('../server/db.ts')
 const { classifyHeadlines, classificationCandidates, materialize } =
   await import('../server/decisions.ts')
 const { correct, explain } = await import('../server/learning.ts')
-const { browse, details } = await import('../server/rank.ts')
+const { browse, details, info } = await import('../server/rank.ts')
 const { edition } = await import('../server/desk.ts')
 const { newspaper } = await import('../server/newspaper.ts')
 const { editTag } = await import('../server/tags.ts')
@@ -107,6 +107,28 @@ test('the archive includes read, skipped and inactive stories, reuses identical 
   assert.deepEqual(details(1).tags, ['science', 'artificial intelligence', 'my collection'])
   ingest(1, [{ ...item, title: 'Updated' }])
   assert.equal(story(1)!.read_priority, '')
+})
+
+test('Show read includes read and visited posts without changing feed scope or unread counts', async () => {
+  ingest(1, [entry('Opened report', 1), entry('Visited report', 2), entry('Unread report', 3)])
+  ingest(2, [entry('Other publisher', 4)])
+  run('update stories set seen=123 where id in (1,4)')
+  run('update stories set visited=1 where id=2')
+  assert.equal(info().quiet, 1)
+  for (const view of ['quiet', 'home', 'discover'] as const) {
+    const filter = { view, latest: true }
+    assert.deepEqual(
+      (await browse(filter)).stories.map((s) => s.id),
+      [3],
+    )
+    const shown = await browse({ ...filter, hideRead: false })
+    assert.deepEqual(shown.stories.map((s) => s.id).sort(), view === 'quiet' ? [1, 2, 3] : [1, 2, 3, 4])
+    assert.deepEqual(
+      (await browse({ ...filter, hideRead: true })).stories.map((s) => s.id),
+      [3],
+    )
+  }
+  assert.equal(info().quiet, 1)
 })
 
 test('newsworthiness sorts ahead of freshness and source limits, while All stories stays chronological', async (t) => {
