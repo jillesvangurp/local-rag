@@ -26,6 +26,7 @@ export type Entry = {
   media: string
 }
 export type Feed = {
+  language?: string
   name: string
   kind: string
   url: string
@@ -164,6 +165,7 @@ export function parseFeed(xml: string, url: string): Feed {
   if (kind === 'Bluesky') fallback.pathname = fallback.pathname.replace(/\/rss$/, '')
   return {
     kind,
+    language: val(c.language || c['@xml:lang'] || c['dc:language'] || root.rss?.['@xml:lang']),
     name: plain(unescapeXml(val(c.title))) || new URL(url).hostname,
     url,
     entries,
@@ -211,7 +213,14 @@ export function htmlFeed(document: Document, url: string, selector?: string): Fe
   }
   if (!entries.length)
     throw Error('No articles found. Try a feed, section URL or CSS selector for article links.')
-  return { name: document.title || new URL(url).hostname, url, site: url, kind: 'Website', entries }
+  return {
+    language: document.documentElement.lang,
+    name: document.title || new URL(url).hostname,
+    url,
+    site: url,
+    kind: 'Website',
+    entries,
+  }
 }
 
 export function sourceURL(input: string) {

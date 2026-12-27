@@ -141,7 +141,8 @@ The reader compares the decision model with RSS categories, URL sections, headli
 - Bluesky posts show a thumbnail in the feed and in expanded groups. Open the post to see all attached images, then click any image to view it full size. Local Rag looks up attachments through Bluesky’s public API during refresh. If the lookup fails, the post is still readable and the next refresh retries it.
 - Local Rag checks feed sections, URLs and headings for explicit labels such as Opinion, Kommentar or Opinie. The decision model reads headlines and short previews from the last seven days, up to 32 unread stories per pass. It chooses a main subject and a reading priority in the same local request. It also checks up to six recent tracked topics that match the tag vocabulary and classifies genre and scope for news publishers. All tracked topics still work in text and vector search. Results are cached by model and prompt version. Switching classifiers revisits recent unread items in the background. Your edits and saved summaries stay in place. Ambiguous headlines can be misclassified. In Manage sources you can assign a dedicated opinion feed the **Opinion** content type.
 - When a news publisher gives no explicit genre, the classifier picks the best of six descriptions. Reports of events and attributed statements go to **News**. A writer arguing their own position goes to **Opinion**. Background stories, practical advice and reviews, gossip, and humor each have their own internal label and appear in **Articles**. The reader retains the winning label and confidence. Source settings and explicit publisher labels take precedence.
-- Choose **Tags** in **Explore** or **Filters** in **History** to search for tags and include or exclude them. All included tags must match. Any excluded tag hides a story.
+- Choose **Tags** in **Explore** or **Filters** in **History** to search for tags and include or exclude them. All included tags must match. Any excluded tag hides a story. Switch between **Grouped tags** and **Tag cloud** in the picker. The cloud sorts tags alphabetically and scales their text by story count. The browser remembers your choice.
+- **Save query** in Explore or History keeps the current view and all applied filters in the sidebar, including search text, sources, tags and exclusions, dates, priority sliders and sort order. Rag Reader queries reopen the selected subscription or folder. Relative windows such as **24h** keep moving, while dates set with the sliders stay fixed. Use the pencil to rename a query, replace it with your current filters or delete it.
 - Automatic tags use a [shared English vocabulary](server/editorial.ts). For example, *Wirtschaft*, *Economie* and *Business* map to **economy**. Publisher sections provide clues. Only recognized subjects appear as automatic tags, including tags suggested by summaries and research. A story may have no tag if its subject is unclear. Your own labels stay separate.
 - **From articles** shows a source’s eight most frequent tags. Each retained article counts once per tag, including your edits. Click a tag to see matching stories or search for it in **Manage sources**. These counts describe the source. Only labels you add to the source yourself apply to all its articles. Article edits take precedence over inherited labels and future model updates.
 - Open a story to view related library stories. Choose **Find people and follow-ups** to look for names, questions and links in the article. On narrow screens use **Tags & AI research** to jump below the story. When the article links a name to a Bluesky or Mastodon account or gives a handle beside the name, check the handle and choose **Follow on Bluesky** or **Follow on Mastodon**. This opens the profile so you can confirm the follow there. **Add source** subscribes to a feed in the reader.
@@ -203,13 +204,23 @@ The reader keeps two weeks of editions.
 
 Open [Rag Reader](http://127.0.0.1:6078/#reader) in the sidebar for a compact list. **All items** shows every retained story from active subscriptions, newest publication first. It includes read items, older stories, shared links and individual social posts. Your usual filters and priority settings stay in place for the other views.
 
-Click a folder name to read its combined feed, or expand the arrow and pick a subscription. **Explore** filters the list and the subscription tree by publication date, story priority, tags and read status. Counts show matching unread items. Sources with unread items appear in bold. **Reset all** clears the filters and brings back empty subscriptions.
+Click a folder name to read its combined feed, or expand the arrow and pick a subscription. **Explore** filters the list and the subscription tree by source locale, publication date, story priority, tags and read status. Counts show matching unread items. Sources with unread items appear in bold. **Reset all** clears the filters and brings back empty subscriptions.
 
 **Mark all as read** in the top bar (Shift+A) covers all matching items in the selected list, including items further down. The toolbar shows the count and list name. Choose **Mark as read** to confirm or press Escape to cancel. Click the envelope on a read item to mark it unread again. Click a headline to read it inline and mark it read. Click again to collapse it. **Open in Local Rag** brings up the full article tools. **Exit Reader** returns to the previous view.
 
 Use `j` and `k` to open the next or previous item, `n` and `p` to scan headlines, and `o` or Enter to expand or collapse one. Press `m` to toggle read status, `s` to toggle the `#starred` tag, and `v` to visit the original. Press `?` for folder shortcuts.
 
 ### Explore stories
+
+Open **Tags** in **Explore** to combine different kinds of tags. Green keywords such as `#technology` describe an article. Blue source tags such as `@technology` apply to a subscription. You can also select individual publishers. Purple locale tags show the region flag and code. Amber length tags use five minutes as the cutoff for long form, based on the reading estimate or media duration. A short teaser or missing duration leaves the length unknown.
+
+Click a tag to include it or use **−** to exclude it. Click a selected tag to reverse the filter and **×** to clear it. You can also type `-#sports` or `-@technology`. All included tags must match. Exclusions hide any matching item.
+
+In the story or source tag editor, **−** saves a negation that suppresses the tag even after reclassification. A source negation applies after source rules, and a manual story edit takes precedence. **+** makes a negation positive. **×** clears it and allows automatic tagging again.
+
+Use **All languages** to choose a language such as English or a specific source locale such as `en-GB`. The filter applies to every story from the source. **Article language** in the advanced filters uses the detected language of individual articles.
+
+Local Rag sets the locale when you follow a source, using the feed’s language or a sample of posts. The default is `en-US`. To correct it, change **Locale** on the source page or in **Manage sources**. The change applies to existing and future stories and survives refreshes and extended OPML export and import.
 
 Drag the left handle under **Published** to hide older stories. Leave the right handle at **Now** to include new arrivals or move it left to set an end time. Choose a preset or select a bar to zoom in.
 
@@ -349,7 +360,7 @@ Try “Show me unread long reads from occasional publishers”, “What other so
 | `library`, `browse` | List sources and topics, filter by class, reading state, `shelf`, `tags` or `excludeTags`, and search. Use offset and limit to page. |
 | `insight` | Pass a story `id` and a `part` of `people`, `explore` or `tldr` for AI research. |
 | `get_source_rules`, `preview_source_rules`, `review_source_rules`, `set_source_rules` | Inspect, test, improve and replace one subscription’s ordered rules and default tags. |
-| `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add` or `remove`. |
+| `tag` | Pass `target` (story or source), `id`, `name` and an `action` of `add`, `negate` or `remove`. |
 | `article`, `summarize`, `discover_sources` | Read text and related stories, select excerpts, and suggest publications. |
 | `follow`, `edit_source`, `topic`, `feedback`, `refresh` | Manage subscriptions, preferences, reading state and updates. Set `intervalMinutes` on `edit_source` to 5–43200 or 0 for automatic scheduling. Set `newsSection` on `follow` or `edit_source` to `auto`, `mixed`, `local`, `technology`, `world` or `other`. |
 

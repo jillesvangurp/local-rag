@@ -1,3 +1,4 @@
+import { defaultLocale, detectLocale } from './locale.ts'
 import { articleKey } from './story-identity.ts'
 import { postAttachments, postUri } from './bluesky.ts'
 import { deskSchema, learningSchema } from './schema.ts'
@@ -55,6 +56,7 @@ for (const [table, fields] of Object.entries({
     "shelf TEXT DEFAULT ''",
     "news_section TEXT NOT NULL DEFAULT 'auto'",
     "source_rules TEXT NOT NULL DEFAULT '[]'",
+    "negated_labels TEXT NOT NULL DEFAULT '[]'",
     "labels TEXT DEFAULT '[]'",
     'succeeded INTEGER DEFAULT 0',
     'interval_minutes INTEGER NOT NULL DEFAULT 0',
@@ -118,7 +120,29 @@ export const all = <T>(q: string, ...args: SQLInputValue[]) => db.prepare(q).all
 export const one = <T>(q: string, ...args: SQLInputValue[]) =>
   db.prepare(q).get(...args) as T | undefined
 export const run = (q: string, ...args: SQLInputValue[]) => db.prepare(q).run(...args)
+if (!one("select 1 from pragma_table_info('sources') where name='locale'")) {
+  db.exec('begin immediate')
+  try {
+    db.exec(`alter table sources add column locale TEXT NOT NULL DEFAULT '${defaultLocale}'`)
+    // An English article can appear in a Dutch feed. Use a majority across the archive.
+    const votes = all<{ source: number; language: string }>(`
+      select source,language from (
+        select source,language,count(*) as votes,sum(count(*)) over (partition by source) as total
+        from stories join assignment on assignment.story=stories.id group by source,language
+      ) where votes > total/2`)
+    const languages = new Map(votes.map((row) => [row.source, row.language]))
+    for (const publisher of all<Source>('select * from sources')) {
+      const locale = detectLocale(publisher, [], languages.get(publisher.id))
+      if (locale !== defaultLocale) run('update sources set locale=? where id=?', locale, publisher.id)
+    }
+    db.exec('commit')
+  } catch (error) {
+    db.exec('rollback')
+    throw error
+  }
+}
 export type Source = {
+  locale: string
   shared_limit: number
   via: string
   newsroom: string | null
@@ -126,6 +150,7 @@ export type Source = {
   shelf: string
   news_section: SourceSection
   source_rules: string
+  negated_labels: string
   labels: string
   manual_priority: number | null
   hint: number | null
@@ -404,6 +429,7 @@ export async function follow(
   fresh = false,
   newsSection?: SourceSection,
   importing?: { shelf: string; site: string },
+  locale?: string,
 ) {
   const f = await fetchFeed(input, selector)
   if (!f) throw Error('No feed returned')
@@ -417,7 +443,7 @@ export async function follow(
   }
   const site = importing?.site || web(input) || f.url
   const id = one<{ id: number }>(
-    `insert into sources(name,url,site,kind,selector,mode) values(?,?,?,?,?,?)
+    `insert into sources(name,url,site,kind,selector,mode,locale) values(?,?,?,?,?,?,?)
  on conflict(url) do update set active=1, mode=excluded.mode, selector=excluded.selector,
  name=case when ?='' then sources.name else excluded.name end returning id`,
     (name || f.name).slice(0, importing ? 100 : 90),
@@ -426,10 +452,12 @@ export async function follow(
     f.kind,
     selector,
     'auto',
+    locale ?? detectLocale(f, f.entries, f.language),
     name,
   )!.id
   run(
-    'update sources set category=?,manual_priority=coalesce(?,manual_priority),news_section=coalesce(?,news_section) where id=?',
+    'update sources set locale=coalesce(?,locale),category=?,manual_priority=coalesce(?,manual_priority),news_section=coalesce(?,news_section) where id=?',
+    locale ?? null,
     category,
     priority ?? null,
     newsSection ?? null,
@@ -438,7 +466,8 @@ export async function follow(
   if (importing?.shelf) run('update sources set shelf=? where id=?', importing.shelf, id)
   const added = await store(id, f)
   if (fresh) catchUp(id)
-  return { id, name: source(id)!.name, added }
+  const publisher = source(id)!
+  return { id, name: publisher.name, locale: publisher.locale, added }
 }
 export function catchUp(id: number) {
   const now = Date.now()

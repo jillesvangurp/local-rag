@@ -10,6 +10,9 @@ create index if not exists thread_time on assignment(thread);
 create table if not exists analysis_cache(
  story integer references stories(id) on delete cascade, kind text, version text, value text, primary key(story,kind)
 );
+create table if not exists saved_queries(
+ id integer primary key autoincrement, name text not null unique collate nocase, state text not null
+);
 create table if not exists preferences(key text primary key, value text);
 create table if not exists signals(story integer primary key references stories(id) on delete cascade, action text, created integer);
 create table if not exists annotations(story integer primary key references stories(id) on delete cascade, note text, modified integer);

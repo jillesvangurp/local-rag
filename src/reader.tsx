@@ -17,6 +17,7 @@ import {
   Settings2,
   Star,
 } from 'lucide-react'
+import { tagName, type Tag } from '../server/tag-types.ts'
 import type { readerStream, ReaderScope } from '../server/reader.ts'
 import { type Card, type Article, type Publisher, tool, storyAge } from './client.ts'
 import { groups } from './controls.tsx'
@@ -34,6 +35,8 @@ type StreamProps = {
   select: (scope: ReaderScope) => void
 }
 
+const starFilter = (t: Tag) =>
+  tagName(t) === 'starred' && (typeof t === 'string' || t.type === 'keyword')
 const starred = (item: Card) => item.tags.includes('starred')
 export function updateReaderCounts(counts: ReaderPage['counts'], old: Card, next: Card) {
   if (!counts) return
@@ -62,6 +65,7 @@ function unreadCount(scope: ReaderScope, sources: Publisher[], counts: ReaderPag
   )
 }
 export function ReaderTree({
+  savedQueries,
   rules,
   sources,
   scope,
@@ -72,6 +76,7 @@ export function ReaderTree({
   add,
   manage,
 }: StreamProps & {
+  savedQueries: React.ReactNode
   enabled: boolean
   exit: () => void
   add: () => void
@@ -149,6 +154,7 @@ export function ReaderTree({
         <ListFilter />
         Rules
       </button>
+      {savedQueries}
       <div className="gr-heading">
         Subscriptions
         <button title="Add subscription" onClick={add}>
@@ -297,8 +303,8 @@ export function ReaderList({
   const stories = loaded.filter((s) => {
     if (s.id === expanded) return true
     if (counts?.filter.hideRead && !s.unread) return false
-    if ((scope === 'starred' || counts?.filter.tags?.includes('starred')) && !starred(s)) return false
-    return !counts?.filter.excludeTags?.includes('starred') || !starred(s)
+    if ((scope === 'starred' || counts?.filter.tags?.some(starFilter)) && !starred(s)) return false
+    return !counts?.filter.excludeTags?.some(starFilter) || !starred(s)
   })
   const jump = useRef(false)
   const index = stories.findIndex((s) => s.id === selected)

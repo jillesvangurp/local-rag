@@ -1,6 +1,7 @@
+import { localeFilter, localeTag, matchesLocale, sourceLocale } from './locale.ts'
 import { areas, areaEdit, editArea, suggestAreas } from './areas.ts'
 import { newsSections, sourceSections } from './genre.ts'
-import { exploreOptions, readerOptions, readerStream } from './reader.ts'
+import { exploreOptions, readerOptions, readerScope, readerStream } from './reader.ts'
 import { newspaper } from './newspaper.ts'
 import { sharedLinks, setSharedLimit } from './shared.ts'
 import { assess, fields, signals, feedback, mixSchema } from './editor.ts'
@@ -36,7 +37,7 @@ import { refreshAll } from './refresh.ts'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { browse, categories, current, details, info, related, suggestions, views } from './rank.ts'
-import { run, source, sources, story, follow, refresh, setIntervalMinutes } from './db.ts'
+import { one, run, source, sources, story, follow, refresh, setIntervalMinutes } from './db.ts'
 import { domain } from './links.ts'
 import { chatModel } from './models.ts'
 import { ask, ensureBody, summarize, health } from './ai.ts'
@@ -349,19 +350,22 @@ export const tools: Record<string, Tool> = {
     (a) => previewFeed(a.url, a.selector, a.unseenOnly),
   ),
   library: tool(
-    'List subscriptions with ruleCount and manualTags (source defaults), tracked topics, counts and local AI status. Filter sources by query or use offset and limit to page through them.',
+    'List subscriptions with ruleCount and manualTags (source defaults), tracked topics, saved queries, counts and local AI status. Filter sources by query or locale or use offset and limit to page through them.',
     z.object({
       query: z.string().optional(),
+      locale: localeFilter.optional(),
       offset: z.number().int().nonnegative().optional(),
       limit: id.max(5000).optional(),
     }),
-    async ({ query, offset = 0, limit = 40 }) => {
+    async ({ query, locale, offset = 0, limit = 40 }) => {
       const data = info()
-      const sources = query
-        ? data.sources.filter((s) =>
-            [s.kind, s.name, s.site, ...s.tags].join(' ').toLowerCase().includes(query.toLowerCase()),
-          )
-        : data.sources
+      const tag = locale && localeTag(locale)
+      const sources = data.sources.filter(
+        (s) =>
+          matchesLocale(s.locale, tag) &&
+          (!query ||
+            [s.kind, s.name, s.site, ...s.tags].join(' ').toLowerCase().includes(query.toLowerCase())),
+      )
       return {
         ...data,
         tags: data.tags.slice(0, limit === 5000 ? 2000 : 80),
@@ -409,12 +413,12 @@ export const tools: Record<string, Tool> = {
     },
   ),
   tag: tool(
-    'Add or remove a tag on a story or all stories of a source.',
+    'Add, remove or negate a keyword on a story or source. Negate suppresses automatic matches. Remove a negation to clear it. To exclude results when browsing use excludeTags.',
     z.object({
       id,
       target: z.enum(['story', 'source']),
       name: z.string().trim().min(1).max(64),
-      action: z.enum(['add', 'remove']),
+      action: z.enum(['add', 'remove', 'negate']),
     }),
     ({ id, target, name, action }) => editTag(target, id, name, action),
     true,
@@ -450,16 +454,29 @@ export const tools: Record<string, Tool> = {
       selector: z.string().max(250).optional(),
       category: category.optional(),
       newsSection: newsSection.optional(),
+      locale: sourceLocale.optional(),
       fresh: z.boolean().optional(),
     }),
-    (a) => follow(a.url, a.priority, a.name, a.selector, a.category, a.fresh, a.newsSection),
+    (a) =>
+      follow(
+        a.url,
+        a.priority,
+        a.name,
+        a.selector,
+        a.category,
+        a.fresh,
+        a.newsSection,
+        undefined,
+        a.locale && localeTag(a.locale),
+      ),
     true,
   ),
   edit_source: tool(
-    'Rename, change priority, class, news section or polling interval (intervalMinutes, 0 for automatic), or unfollow a source.',
+    'Rename, change locale, priority, class, news section or polling interval (intervalMinutes, 0 for automatic), or unfollow a source.',
     z.object({
       id,
       priority: priority.optional(),
+      locale: sourceLocale.optional(),
       intervalMinutes: z.union([z.literal(0), z.number().int().min(5).max(43200)]).optional(),
       category: category.optional(),
       newsSection: newsSection.optional(),
@@ -471,7 +488,8 @@ export const tools: Record<string, Tool> = {
       const s = source(a.id)
       if (!s) throw Error('Unknown source')
       run(
-        'update sources set name=?,category=?,shelf=?,news_section=?,manual_priority=?,active=? where id=?',
+        'update sources set locale=?,name=?,category=?,shelf=?,news_section=?,manual_priority=?,active=? where id=?',
+        a.locale ? localeTag(a.locale)! : s.locale,
         a.name ?? s.name,
         a.category ?? s.category,
         a.shelf ?? s.shelf,
@@ -483,6 +501,39 @@ export const tools: Record<string, Tool> = {
       if (a.intervalMinutes !== undefined) setIntervalMinutes(a.id, a.intervalMinutes)
       return { id: a.id }
     },
+    true,
+  ),
+  save_query: tool(
+    'Save a named browse or Reader filter in the sidebar. Supply its ID to edit an existing query.',
+    z.object({
+      id: id.optional(),
+      name,
+      state: z.discriminatedUnion('mode', [
+        z.strictObject({
+          mode: z.literal('browse'),
+          filter: filter.omit({ aggregate: true, offset: true, limit: true }).strict(),
+        }),
+        z.strictObject({ mode: z.literal('reader'), scope: readerScope, filter: exploreOptions }),
+      ]),
+    }),
+    ({ id, name, state }) => {
+      const json = JSON.stringify(state)
+      const result = id
+        ? run('update or ignore saved_queries set name=?, state=? where id=?', name, json, id)
+        : run('insert or ignore into saved_queries(name,state) values(?,?)', name, json)
+      if (!result.changes) {
+        if (id && !one('select 1 from saved_queries where id=?', id))
+          throw Error('This saved query no longer exists.')
+        throw Error('A saved query already has that name.')
+      }
+      return { id: id ?? Number(result.lastInsertRowid), name, state }
+    },
+    true,
+  ),
+  remove_query: tool(
+    'Remove a saved query from the sidebar.',
+    z.object({ id }),
+    ({ id }) => ({ removed: !!run('delete from saved_queries where id=?', id).changes }),
     true,
   ),
   topic: tool(
@@ -555,7 +606,14 @@ export function mcp(invoke = execute) {
         inputSchema: t.schema,
         annotations: {
           readOnlyHint: !t.write,
-          destructiveHint: ['edit_source', 'topic', 'area', 'set_source_rules'].includes(name),
+          destructiveHint: [
+            'edit_source',
+            'topic',
+            'area',
+            'set_source_rules',
+            'save_query',
+            'remove_query',
+          ].includes(name),
           openWorldHint: [
             'refresh',
             'follow',

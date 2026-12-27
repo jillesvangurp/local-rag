@@ -1,6 +1,7 @@
+import { localeLabel } from './locale.ts'
 import { Learning } from './learning.tsx'
 import { FeedPreview } from './discover.tsx'
-import { RichText, groups } from './controls.tsx'
+import { LocaleFilter, RichText, groups } from './controls.tsx'
 import { SourceRefresh } from './refresh.tsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -133,6 +134,7 @@ export function Follow({
         try {
           await submit('follow', {
             ...Object.fromEntries(fd),
+            locale: fd.get('locale') || undefined,
             priority: Number(fd.get('priority')) || undefined,
             fresh: fd.has('fresh'),
           })
@@ -202,6 +204,10 @@ export function Follow({
           </select>
         </label>
       )}
+      <label>
+        Source locale
+        <input name="locale" placeholder="Automatic (e.g. en-US)" maxLength={12} />
+      </label>
       <label className="check">
         <input type="checkbox" name="fresh" />
         Start with future posts only
@@ -251,6 +257,26 @@ export function SourceGroup({
             <option key={g}>{g}</option>
           ))}
           <option value="">{source.assignedShelf ? 'Automatic' : 'Auto · ' + source.shelf}</option>
+        </select>
+      </label>
+      <label className="source-group">
+        Locale
+        <select
+          className="shelf-choice"
+          aria-label={'Locale for ' + source.name}
+          value={source.locale}
+          onChange={(e) => {
+            const locale =
+              e.target.value || prompt('Enter a locale such as fr-CA', source.locale)?.trim()
+            if (locale && locale !== source.locale) void change('edit_source', { id: source.id, locale })
+          }}
+        >
+          {[...new Set(['en-US', 'en-GB', 'nl-NL', 'de-DE', source.locale])].map((tag) => (
+            <option value={tag} key={tag}>
+              {localeLabel(tag)}
+            </option>
+          ))}
+          <option value="">Other…</option>
         </select>
       </label>
       {source.shelf === 'News' && (
@@ -348,8 +374,10 @@ export function Sources({
   const [query, filter] = useState(initial)
   const [level, setLevel] = useState(0)
   const [group, setGroup] = useState('')
+  const [locale, setLocale] = useState<string>()
   const matches = lib.sources.filter(
     (s) =>
+      (!locale || s.locale === locale || s.locale.startsWith(locale + '-')) &&
       (!group || s.shelf === group) &&
       (!level || s.priority === level) &&
       [s.name, s.kind, s.url, ...s.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
@@ -386,6 +414,7 @@ export function Sources({
         </button>
       </div>
       <div className="group-tabs">
+        <LocaleFilter sources={lib.sources} value={locale} change={setLocale} />
         {['', ...groups].map((g) => (
           <button
             key={g}
@@ -410,14 +439,23 @@ export function Sources({
                   {s.kind} · {s.unread} unread
                 </small>
                 <small>{s.explanation}</small>
-                {!!s.tags.length && (
-                  <small>
-                    {s.tags
-                      .slice(0, 4)
-                      .map((t) => '#' + t)
-                      .join(' · ')}
-                  </small>
-                )}
+                <span className="tagline story-tags">
+                  {s.manualTags.map((t) => (
+                    <span className="token" data-tag="source" key={'@' + t}>
+                      @{t}
+                    </span>
+                  ))}
+                  {s.negatedTags.map((t) => (
+                    <span className="token negative" data-tag="source" key={'-' + t}>
+                      −@{t}
+                    </span>
+                  ))}
+                  {s.articleTags.slice(0, 4).map(({ name }) => (
+                    <span className="token" data-tag="keyword" key={name}>
+                      #{name}
+                    </span>
+                  ))}
+                </span>
                 <SourceGroup source={s} change={change} />
                 <button className="rule-back" onClick={() => rules(s.id)}>
                   Rules{s.ruleCount ? ' (' + s.ruleCount + ')' : ''}

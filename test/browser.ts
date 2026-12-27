@@ -337,6 +337,17 @@ try {
     await dialog.getByText('Rules saved').waitFor()
     await page.keyboard.press('Escape')
     await rows.first().getByText('Dispatch 1', { exact: true }).waitFor()
+    const locale = page.getByLabel('Locale for Sample')
+    assert.equal(await locale.inputValue(), 'en-US')
+    await locale.selectOption('nl-NL')
+    const languageFilter = exploreHeading.getByLabel('Source language or locale')
+    await languageFilter.selectOption('nl')
+    await rows.first().waitFor()
+    await locale.selectOption('en-GB')
+    await exploreHeading.getByText('0 stories', { exact: true }).waitFor()
+    await languageFilter.selectOption('en-GB')
+    await rows.first().waitFor()
+    await languageFilter.selectOption('')
     const group = page.getByLabel('Source group for Sample')
     await group.selectOption('News')
     const section = page.getByLabel('News section for Sample')
@@ -552,13 +563,77 @@ try {
     await page.getByLabel('Minimum source priority', { exact: true }).selectOption('2')
     await page.locator('.explorer .filter-toggle').click()
     const tagSearch = page.getByLabel('Filter by tag')
+    const options = page.locator('.filter-body')
+    await options.getByText('🇬🇧 en-GB', { exact: false }).waitFor()
+    await options
+      .getByText(/Short form/)
+      .first()
+      .waitFor()
+    const cloud = options.getByRole('group', { name: 'Tag cloud' })
+    const cloudButton = options.getByRole('button', { name: 'Tag cloud' })
+    const groupedButton = options.getByRole('button', { name: 'Grouped tags' })
+    await cloudButton.click()
+    const cloudItems = await cloud.locator('button:first-child').evaluateAll((nodes) =>
+      nodes.map((el) => ({
+        text: el.firstChild!.textContent!.trim().replace(/^[#@]|^🇬🇧 /u, ''),
+        size: parseFloat(getComputedStyle(el).fontSize),
+        count: Number(el.querySelector('small')!.textContent),
+      })),
+    )
+    const names = cloudItems.map((t) => t.text)
+    assert.ok(names.includes('en-GB') && names.includes('Sample') && names.includes('transport'))
+    assert.deepEqual(
+      names,
+      [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })),
+    )
+    const byCount = cloudItems.sort((a, b) => a.count - b.count)
+    assert.ok(byCount[0].size < byCount.at(-1)!.size)
+    for (const [i, t] of byCount.entries()) {
+      if (i)
+        assert.equal(Math.sign(t.size - byCount[i - 1].size), Math.sign(t.count - byCount[i - 1].count))
+    }
+    await tagSearch.fill('#trans')
+    assert.equal(await cloud.locator('.cloud-tag').count(), 1)
+    await cloud.getByText(/#transport/).click()
+    await page.getByText('2 stories', { exact: true }).waitFor()
+    await groupedButton.click()
+    await options.locator('.tag-options').first().waitFor()
+    await page.getByLabel('Clear filter #transport').click()
+    await page.getByText('63 stories', { exact: true }).waitFor()
     await tagSearch.fill(' #Transport ')
     await tagSearch.press('Enter')
     await page.getByText('2 stories', { exact: true }).waitFor()
-    await page.getByText('Clear tags').click()
+    const keywordToggle = page.getByRole('button', { name: 'Exclude #transport', exact: true })
+    await keywordToggle.click()
+    await page.getByText('61 stories', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Include #transport', exact: true }).click()
+    await page.getByText('2 stories', { exact: true }).waitFor()
+    await page.getByLabel('Clear filter #transport').click()
     await page.getByText('63 stories', { exact: true }).waitFor()
+    await tagSearch.fill('-#transport')
+    await tagSearch.press('Enter')
+    await page.getByText('61 stories', { exact: true }).waitFor()
+    await lower.press('PageUp')
+    await upper.press('PageDown')
+    await priority.press('ArrowRight')
+    await page.getByText('Skim or higher').waitFor()
+    const savedBounds = [await lower.inputValue(), await upper.inputValue()]
+    await page.getByRole('button', { name: 'Save query', exact: true }).click()
+    await page.getByLabel('Query name').fill('Without transport')
+    await page.locator('dialog').getByRole('button', { name: 'Save query', exact: true }).click()
+    const savedQuery = page.locator('nav').getByText('Without transport', { exact: true })
+    await savedQuery.waitFor()
+    await page.locator('.explorer').getByText('Reset all').click()
+    await page.getByText('63 stories', { exact: true }).waitFor()
+    assert.equal(await priority.inputValue(), '0')
+    assert.equal(await page.getByLabel('Minimum source priority', { exact: true }).inputValue(), '1')
+    await savedQuery.click()
+    await page.getByRole('button', { name: 'Include #transport', exact: true }).waitFor()
+    assert.equal(await priority.inputValue(), '1')
+    assert.deepEqual([await lower.inputValue(), await upper.inputValue()], savedBounds)
     assert.equal(await page.getByLabel('Minimum source priority', { exact: true }).inputValue(), '2')
     await page.locator('.explorer').getByText('Reset all').click()
+    await page.getByText('63 stories', { exact: true }).waitFor()
     await page.locator('.advanced summary').click()
     await page.getByLabel('Min media minutes').fill('20')
     await page.getByLabel('Max media minutes').fill('10')
@@ -627,7 +702,32 @@ try {
     await page.getByLabel('Add source tag').press('Enter')
     await page.getByRole('button', { name: 'Remove tag science' }).waitFor()
     await page.locator('.filter-toggle').click()
-    await page.locator('.filter-body').getByRole('button', { name: 'Exclude science' }).click()
+    const tagColors = async () =>
+      options
+        .locator('[data-tag]')
+        .evaluateAll((nodes) =>
+          Object.fromEntries(
+            nodes.map((el) => [el.getAttribute('data-tag'), getComputedStyle(el).color]),
+          ),
+        )
+    await options.locator('[data-tag=source]').first().waitFor()
+    await cloudButton.click()
+    await cloud.getByText(/@science/).waitFor()
+    for (const mode of ['light', 'dark'] as const) {
+      await page.getByLabel('Appearance').selectOption(mode)
+      await page.locator('html[data-theme=' + mode + ']').waitFor({ state: 'attached' })
+      const colors = await tagColors()
+      assert.equal(
+        new Set(
+          [colors.keyword, colors.locale, colors.length, colors.source, colors.publisher].filter(
+            Boolean,
+          ),
+        ).size,
+        5,
+      )
+    }
+    await cloud.getByRole('button', { name: 'Exclude science' }).click()
+    await groupedButton.click()
     await page.getByText('No results').waitFor()
     await page.getByText('Clear tags').click()
     await rows.first().waitFor()
@@ -756,6 +856,9 @@ try {
     assert.equal(await page.locator('dialog[open]').count(), 0)
     await page.getByLabel('Add story tag').fill('book')
     await page.getByLabel('Add story tag').press('Enter')
+    await page.getByRole('button', { name: 'Negate tag book' }).click()
+    await page.getByRole('button', { name: 'Make positive book' }).click()
+    await page.getByRole('button', { name: 'Negate tag book' }).waitFor()
     await page.getByRole('button', { name: 'Remove tag book' }).click()
     await page.getByRole('button', { name: 'Remove tag book' }).waitFor({ state: 'hidden' })
     await page.getByText('What was the context?').click()
@@ -1130,6 +1233,26 @@ try {
     assert.equal(new URL(page.url()).hash, '#reader')
     assert.match(await headlines.first().innerText(), /Reading today/)
     const explorerCard = page.locator('.classic-mode .explorer')
+    await explorerCard.getByText('65 stories', { exact: true }).waitFor()
+    await savedQuery.waitFor()
+    await explorerCard.getByLabel('Source language or locale').selectOption('en-US')
+    await explorerCard.getByText('2 stories', { exact: true }).waitFor()
+    assert.equal(await headlines.count(), 2)
+    await page.getByTitle('Edit query Without transport').click()
+    await page.getByLabel('Query name').fill('US subscriptions')
+    await page.getByLabel('Replace with current filters').check()
+    await page.locator('dialog').getByText('🇺🇸 en-US', { exact: false }).waitFor()
+    await page.locator('dialog').getByText('Save changes').click()
+    await page.getByTitle('Edit query US subscriptions').waitFor()
+    await explorerCard.getByText('Reset all').click()
+    await explorerCard.getByText('65 stories', { exact: true }).waitFor()
+    await page.locator('nav').getByText('US subscriptions', { exact: true }).click()
+    await explorerCard.getByText('2 stories', { exact: true }).waitFor()
+    await page.getByTitle('Edit query US subscriptions').click()
+    await page.getByText('Delete query', { exact: true }).click()
+    await page.locator('dialog').getByText('Delete', { exact: true }).click()
+    await page.locator('.saved-query').waitFor({ state: 'detached' })
+    await explorerCard.getByText('Reset all').click()
     await explorerCard.getByText('65 stories', { exact: true }).waitFor()
     await explorerCard.getByText('24h', { exact: true }).click()
     await explorerCard.getByText('25 stories', { exact: true }).waitFor()

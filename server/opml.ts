@@ -1,3 +1,4 @@
+import { defaultLocale, localeTag, sourceLocale } from './locale.ts'
 import { JSDOM } from 'jsdom'
 import { z } from 'zod'
 import { all, follow, one, run, sources, type Source } from './db.ts'
@@ -12,6 +13,7 @@ import { compileRules, configSchema, storedConfig } from './source-rules.ts'
 const namespace = 'urn:local-rag:opml:1'
 const label = z.string().trim().min(1).max(100)
 const feedSettings = configSchema.extend({
+  locale: sourceLocale.optional(),
   kind: z.enum(['RSS', 'Atom', 'Website', 'Mastodon', 'Bluesky', 'YouTube']),
   selector: z.string().max(250),
   shelf: z.enum([...shelves, '']),
@@ -58,6 +60,7 @@ function portableLibrary(feeds: Source[]) {
 function portableSource(p: Source) {
   return {
     ...storedConfig(p),
+    locale: p.locale,
     kind: p.kind,
     selector: p.selector || '',
     shelf: p.shelf,
@@ -233,8 +236,8 @@ export async function importOpml(input: string, { extended = false, fresh = fals
         const row = one<{ id: number }>(
           `insert into sources
           (url,site,name,kind,mode,selector,shelf,category,news_section,manual_priority,
-          interval_minutes,shared_limit,newsroom_override,labels,source_rules,cutoff)
-          values(?,?,?,?,'auto',?,?,?,?,?,?,?,?,?,?,?) on conflict(url) do nothing returning id`,
+          interval_minutes,shared_limit,newsroom_override,labels,negated_labels,source_rules,cutoff,locale)
+          values(?,?,?,?,'auto',?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(url) do nothing returning id`,
           url,
           site || url,
           name || new URL(url).hostname,
@@ -248,8 +251,10 @@ export async function importOpml(input: string, { extended = false, fresh = fals
           s.sharedLimit,
           s.newsroom,
           JSON.stringify(s.defaultTags),
+          JSON.stringify(s.negatedTags),
           JSON.stringify(s.rules),
           fresh ? Date.now() : 0,
+          localeTag(s.locale || '') ?? defaultLocale,
         )
         if (!row) {
           skipped++

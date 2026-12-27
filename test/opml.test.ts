@@ -29,7 +29,7 @@ test('plain OPML reads nested feeds, legacy attributes, entities and known group
     requests++
     assert.equal(url.href, 'https://1.1.1.1/rss?a=b&c=d')
     const data =
-      '<rss><channel><title>Channel</title><item><title>Story</title><link>https://example.org/post</link></item></channel></rss>'
+      '<rss><channel><title>Channel</title><language>nl_BE</language><item><title>Story</title><link>https://example.org/post</link></item></channel></rss>'
     queueMicrotask(() =>
       cb(Object.assign(Readable.from([Buffer.from(data)]), { statusCode: 200, headers: {} })),
     )
@@ -41,6 +41,7 @@ test('plain OPML reads nested feeds, legacy attributes, entities and known group
   assert.equal(result.errors.length, 1)
   const [s] = sources()
   assert.equal(s.shelf, 'News')
+  assert.equal(s.locale, 'nl-BE')
   assert.equal(s.name, 'Café & Co')
   assert.equal(s.site, 'https://example.org/')
   assert.ok(one('select 1 from stories where skipped>0'))
@@ -83,6 +84,7 @@ function seed() {
 
 test('extended OPML preserves ordered rules, source controls and references across databases', async () => {
   seed()
+  run("update sources set locale='de-AT',negated_labels='[\"sports\"]' where id=41")
   const xml = opml(true)
   assert.doesNotMatch(xml, /secret|Private clip|Old feed/)
   assert.doesNotMatch(opml(), /lr:|rail|Trains|Brandenburg|markRead/)
@@ -93,6 +95,8 @@ test('extended OPML preserves ordered rules, source controls and references acro
   assert.deepEqual(result, { imported: 1, skipped: 0, queued: 1, errors: [] })
   const [feed] = sources()
   assert.notEqual(feed.id, 41)
+  assert.equal(feed.locale, 'de-AT')
+  assert.deepEqual(JSON.parse(feed.negated_labels), ['sports'])
   assert.deepEqual(areas()[0].sources, [feed.id])
   assert.equal(settings().rules[0].name, String(feed.id))
   assert.equal(opml(true), xml)

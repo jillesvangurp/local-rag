@@ -622,11 +622,13 @@ article {
 .row .actions {
   bottom: 19px;
 }
-.read .storyLink:not(:hover, :focus-within) :is(h2, p, .by b, .rank, .token, .never, .tag),
+.read
+  .storyLink:not(:hover, :focus-within)
+  :is(h2, p, .by b, .rank, .token:not([data-tag]), .never, .tag),
 .social-posts button.read:not(:hover, :focus-visible) span {
   color: var(--soft);
 }
-.read .storyLink:not(:hover, :focus-within) :is(.token, .never, .rank, .tag) {
+.read .storyLink:not(:hover, :focus-within) :is(.token:not([data-tag]), .never, .rank, .tag) {
   background: transparent;
   border-color: var(--rule);
 }

@@ -1,4 +1,8 @@
 :root {
+  --tag-source: #164f99;
+  --tag-publisher: #9c365d;
+  --tag-locale: #71389a;
+  --tag-length: #8a4b09;
   --blue: #167794;
   --amber: #9f6b08;
   --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
@@ -25,6 +29,10 @@
   --negative: #ff9986;
   --negative-bg: #402a25;
   --solid: #10743e;
+  --tag-source: #94beff;
+  --tag-publisher: #ffabc9;
+  --tag-locale: #d6a5ff;
+  --tag-length: #ffc578;
   --blue: #66d8ff;
   --amber: #ffca64;
 }
@@ -688,4 +696,165 @@ dialog {
 .source-topics {
   margin: 0 0 16px;
   overflow-wrap: anywhere;
+}
+
+/* Keep the type color when reversing a filter. The minus and dashed border
+   distinguish an exclusion without relying on the palette. */
+[data-tag='keyword'] {
+  --tag-color: var(--green);
+}
+[data-tag='source'] {
+  --tag-color: var(--tag-source);
+}
+[data-tag='publisher'] {
+  --tag-color: var(--tag-publisher);
+}
+[data-tag='locale'] {
+  --tag-color: var(--tag-locale);
+}
+[data-tag='length'] {
+  --tag-color: var(--tag-length);
+}
+.token[data-tag],
+.explorer .token.hint[data-tag],
+.filter-body .token[data-tag]:not(.negative, .chosen) {
+  color: var(--tag-color);
+  background: color-mix(in srgb, var(--tag-color) 8%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--tag-color) 18%, var(--paper));
+}
+.token[data-tag].chosen,
+.token[data-tag]:hover,
+.explorer .token.hint[data-tag]:hover,
+.filter-body .token[data-tag]:hover {
+  background: color-mix(in srgb, var(--tag-color) 14%, var(--paper));
+  border-color: var(--tag-color);
+}
+.token[data-tag].negative {
+  border-style: dashed;
+  border-color: currentColor;
+}
+.token[data-tag].negative > :first-child {
+  text-decoration: line-through;
+}
+.token[data-tag] small {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.filter-body form button {
+  flex: none;
+  white-space: nowrap;
+}
+.filter-body form input {
+  flex: 1;
+}
+.tag-options > b {
+  width: 82px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.tag-view {
+  color: var(--green);
+  font-weight: 550;
+  font-size: 12px;
+  padding: 5px 9px;
+  gap: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+}
+.tag-view svg {
+  width: 15px;
+  height: 15px;
+}
+.tag-view:hover {
+  background: var(--hover);
+}
+.tag-cloud {
+  max-height: min(50vh, 480px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 5px;
+  gap: 4px 10px;
+}
+.cloud-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  color: var(--tag-color);
+  font-weight: 550;
+  line-height: 1.25;
+  border-radius: 6px;
+}
+.cloud-tag:hover,
+.cloud-tag:focus-within {
+  background: color-mix(in srgb, var(--tag-color) 9%, transparent);
+}
+.cloud-tag button:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  gap: 4px;
+  padding: 4px 0 4px 4px;
+}
+.cloud-tag small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+}
+.cloud-tag button + button {
+  padding: 6px 4px;
+  color: var(--soft);
+}
+.cloud-tag button + button:hover {
+  color: var(--negative);
+}
+.cloud-tag svg {
+  width: 13px;
+  height: 13px;
+}
+.story-metadata {
+  margin-bottom: 8px;
+}
+@media (max-width: 850px) {
+  .tag-options {
+    margin-top: 10px;
+  }
+  .tag-options > b {
+    width: 100%;
+  }
+  .tag-tools,
+  .tag-cloud {
+    margin-top: 8px;
+  }
+}
+
+.saved-query {
+  display: flex;
+  align-items: center;
+  color: var(--quiet);
+}
+.saved-query > button:first-child {
+  min-width: 0;
+  flex: 1;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.saved-query span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-query button:hover {
+  background: var(--hover);
+}
+.saved-query button[aria-current] {
+  background: var(--pale);
+  color: var(--green);
+  font-weight: 650;
+}
+.saved-query .icon svg {
+  width: 14px;
+  height: 14px;
 }

@@ -42,6 +42,19 @@
   font-size: 12px;
   font-weight: 400;
 }
+select.locale-filter,
+dialog select.locale-filter {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  color: var(--quiet);
+  background: var(--surface);
+  font-size: 13px;
+  min-height: 28px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
 .explore-heading .hide-read,
 .dash-tools small {
   margin-left: auto;

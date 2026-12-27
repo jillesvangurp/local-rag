@@ -128,11 +128,13 @@ export function saveRules({ source, config: draft, revision }: z.infer<typeof sa
   if (
     latest !== revision ||
     !run(
-      'update sources set labels=?,source_rules=? where id=? and labels=? and source_rules=?',
+      'update sources set labels=?,negated_labels=?,source_rules=? where id=? and labels=? and negated_labels=? and source_rules=?',
       JSON.stringify(config.defaultTags),
+      JSON.stringify(config.negatedTags),
       JSON.stringify(config.rules),
       source,
       row.labels,
+      row.negated_labels,
       row.source_rules,
     ).changes
   )
@@ -233,7 +235,7 @@ function applyProposal(
   const defaultTags = baseline.config.defaultTags.filter((tag) => !removed.has(tag))
   const result = inspect(
     baseline.source,
-    configSchema.parse({ defaultTags: [...defaultTags, ...addDefaultTags], rules }),
+    configSchema.parse({ ...baseline.config, defaultTags: [...defaultTags, ...addDefaultTags], rules }),
   )
   // Structured generation can stop mid-sentence at the schema's length limit.
   const end = reason.match(/^.*[.!?](?=\s|$)/s)?.[0]

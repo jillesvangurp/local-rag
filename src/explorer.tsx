@@ -1,8 +1,8 @@
 import { useState, useRef } from 'react'
 import { ChartNoAxesColumn, ChevronDown, Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { browseMode } from '../server/browse-mode.ts'
-import type { Filter, Page } from './client.ts'
-import { TagFilter } from './controls.tsx'
+import type { Filter, Page, Library } from './client.ts'
+import { LocaleFilter, TagFilter, changeTag, tagLabel } from './controls.tsx'
 import './explore.css'
 
 const hour = 3600000
@@ -230,16 +230,20 @@ const labels = { avoid: 'Low interest', skim: 'Skim', read: 'Read', lead: 'Read 
 const thresholds = ['All', 'Skim or higher', 'Read or higher', 'Read first']
 
 export function StoryExplorer({
+  saveQuery,
+  sources,
   facets,
   filter,
   go,
   loading,
   reader = false,
 }: {
+  sources: Library['sources']
   facets: Page['facets']
   filter: Filter
   go: (filter: Filter) => void
   loading: boolean
+  saveQuery: () => void
   reader?: boolean
 }) {
   const storageKey = reader ? 'readerExplore' : 'explore'
@@ -321,6 +325,15 @@ export function StoryExplorer({
             ? 'Updating…'
             : (facets?.total ?? 0).toLocaleString() + (facets?.total === 1 ? ' story' : ' stories')}
         </span>
+        <LocaleFilter
+          sources={sources}
+          value={filter.locale}
+          change={(locale) =>
+            locale
+              ? go(changeTag(filter, { type: 'locale', value: locale }, 'include'))
+              : change({ locale })
+          }
+        />
         <button
           className={hidden ? 'hide-read active' : 'hide-read'}
           onClick={() =>
@@ -332,6 +345,9 @@ export function StoryExplorer({
         >
           {hidden ? <Eye /> : <EyeOff />}
           {hidden ? 'Show read' : 'Hide read'}
+        </button>
+        <button className="clear" onClick={saveQuery}>
+          Save query
         </button>
         <button className="clear" onClick={reset}>
           <RotateCcw />
@@ -431,7 +447,13 @@ export function StoryExplorer({
               />
             </div>
           </div>
-          <TagFilter aggregate filter={filter} tags={facets?.tags || []} go={go} />
+          <TagFilter
+            aggregate
+            filter={filter}
+            sources={sources}
+            tags={facets?.tagCounts || []}
+            go={go}
+          />
         </>
       )}
       {!open && (
@@ -439,8 +461,8 @@ export function StoryExplorer({
           {[
             summary,
             (exact || minimum > 0) && priorityLabel,
-            ...(filter.tags || []),
-            ...(filter.excludeTags?.map((t) => '−' + t) || []),
+            ...(filter.tags?.map((t) => tagLabel(t, sources)) || []),
+            ...(filter.excludeTags?.map((t) => '−' + tagLabel(t, sources)) || []),
           ]
             .filter(Boolean)
             .join(' · ')}

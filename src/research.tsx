@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { ArrowUpRight, BookOpen, ChevronDown, LoaderCircle, Plus, Search, Sparkles } from 'lucide-react'
 import type { People, Explore } from '../server/insights.ts'
 import { tool, type Card, type Article, type Library, type Filter } from './client.ts'
-import { RichText, TagEditor } from './controls.tsx'
+import type { Tag, TypedTag } from '../server/tag-types.ts'
+import { RichText, TagEditor, tagLabel } from './controls.tsx'
 import { SocialProfiles } from './profiles.tsx'
 import { Priority, SourceGroup } from './panels.tsx'
 
@@ -51,8 +52,8 @@ type Props = {
   change: (name: string, args: object) => Promise<void>
   follow: (url: string) => void
   askQuestion: (q: string) => void
-  edit: (tags: string[]) => void
-  filterBy: (tag: string, exclude: boolean) => void
+  edit: (tags: string[], keywords?: string[], negatedTags?: string[]) => void
+  filterBy: (tag: Tag, exclude: boolean) => void
 }
 export function Research({
   entityPage,
@@ -128,6 +129,11 @@ export function Research({
       </div>
     )
   }
+  const metadata: TypedTag[] = [
+    { type: 'locale', value: publisher?.locale || item.locale },
+    { type: 'length', value: item.tagGroups.length[0] },
+    ...item.tagGroups.source.map((value) => ({ type: 'source' as const, value })),
+  ]
   const entities = people?.entities || item.entities
   const picks = explore?.recommendations || []
   const related = [...(article?.related || [])].sort(
@@ -140,23 +146,43 @@ export function Research({
       </button>
       <section>
         <h3>Story tags</h3>
-        <TagEditor target="story" id={item.id} tags={item.tags} onChange={edit} filterBy={filterBy} />
+        <div className="tagline story-metadata">
+          {metadata.map((tag) => (
+            <div className="token" data-tag={tag.type} key={tag.type + ':' + tag.value}>
+              <button onClick={() => filterBy(tag, false)}>{tagLabel(tag)}</button>
+              <button aria-label={'Exclude ' + tagLabel(tag)} onClick={() => filterBy(tag, true)}>
+                −
+              </button>
+            </div>
+          ))}
+        </div>
+        <TagEditor
+          target="story"
+          id={item.id}
+          tags={item.tagGroups.keyword}
+          negated={item.negatedTags}
+          onChange={edit}
+          filterBy={filterBy}
+        />
         {people && (
           <div className="tagline suggested">
             {people.tags
-              .filter((t) => !item.tags.includes(t))
+              .filter((t) => !item.tags.includes(t) && !item.negatedTags.includes(t))
               .map((t) => (
                 <button
                   key={t}
                   title={'Add suggested tag ' + t}
                   onClick={async () => {
-                    const r = await tool<{ tags: string[] }>('tag', {
-                      id: item.id,
-                      target: 'story',
-                      action: 'add',
-                      name: t,
-                    })
-                    edit(r.tags)
+                    const r = await tool<{ tags: string[]; keywords: string[]; negatedTags: string[] }>(
+                      'tag',
+                      {
+                        id: item.id,
+                        target: 'story',
+                        action: 'add',
+                        name: t,
+                      },
+                    )
+                    edit(r.tags, r.keywords, r.negatedTags)
                   }}
                 >
                   <Plus />

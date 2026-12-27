@@ -1,3 +1,7 @@
+import type { ReaderFilter, ReaderScope } from './reader.ts'
+import { tagName, type Tag, type TagGroups } from './tag-types.ts'
+import { charactersPerMinute, countTags, lengthTag, tagMatcher } from './tags.ts'
+import { localeTag, matchesLocale } from './locale.ts'
 import { distinctArticles } from './story-identity.ts'
 import { browseMode } from './browse-mode.ts'
 import { buckets, readPriority, type Bucket } from './editorial.ts'
@@ -47,6 +51,8 @@ type Item = Story & {
   assessment: Assessment
   assessed: boolean
   rawTags: string
+  tagGroups: TagGroups
+  negatedTags: string[]
   ruleRead: boolean
   readPriority: Bucket
   signal: string
@@ -67,9 +73,10 @@ export type Filter = {
   minReadPriority?: Bucket
   hideRead?: boolean
   view?: (typeof views)[number]
-  tags?: string[]
-  excludeTags?: string[]
+  tags?: Tag[]
+  excludeTags?: Tag[]
   shelf?: string
+  locale?: string
   language?: string
   since?: number
   before?: number
@@ -93,6 +100,8 @@ export type Filter = {
   limit?: number
   offset?: number
 }
+export type QueryState =
+  { mode: 'browse'; filter: Filter } | { mode: 'reader'; scope: ReaderScope; filter: ReaderFilter }
 const vec = (s: { vector: string | null; encoder: string | null }) =>
   s.vector && s.encoder === encoder ? (JSON.parse(s.vector) as number[]) : []
 const similarity = (a: number[], b: number[]) =>
@@ -100,9 +109,9 @@ const similarity = (a: number[], b: number[]) =>
 const hostname = (url: string) => new URL(url).hostname.replace(/^www\./, '')
 function library() {
   const stored = all<
-    Story & { size: number }
+    Story & { size: number; fullText: number }
   >(`select id,source,url,title,substr(excerpt,1,700) excerpt,feed_summary,published,publication,arrived,image,gallery,media,audio,fingerprint,section,sections,author,coordinates,geography,genre,genre_detail,read_priority,read_confidence,summary,tags,overrides,entities,quality,
- vector,encoder,ignore_visit,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size from readable order by published desc,id desc`)
+ vector,encoder,ignore_visit,seen,visited,skipped,saved,vote,voted,links,max(length(body),length(excerpt)) as size,length(body)>0 as fullText from readable order by published desc,id desc`)
   const sources = all<Source>('select * from sources')
   const notes = new Map(
     all<{ story: number; note: string }>('select story,note from annotations').map((n) => [
@@ -132,13 +141,17 @@ function library() {
     const publisher = publishers.get(s.source)!
     const type = s.audio ? 'podcast' : storyType({ ...s, publisher })
     // Count article tags and rule edits once, excluding inherited defaults.
-    const { own, tags, priority, ruleRead } = rules.get(s.source)!.apply(s, s.tags)
+    const ruleSet = rules.get(s.source)!
+    const { own, tags, negated, priority, ruleRead } = ruleSet.apply(s, s.tags)
     const counts = countsBySource.get(s.source) ?? new Map<string, number>()
     for (const tag of own) counts.set(tag, (counts.get(tag) || 0) + 1)
     countsBySource.set(s.source, counts)
     return {
       ...s,
       rawTags: s.tags,
+      keywords: [...own],
+      negatedTags: negated,
+      sourceTags: ruleSet.config.defaultTags.filter((name) => tags.includes(name)),
       ruleRead,
       rulePriority: priority,
       tags: JSON.stringify(tags),
@@ -278,6 +291,13 @@ function library() {
       signal: labels.get(s.id) || '',
       readPriority:
         s.rulePriority ?? readPriority(s, s.publisher.priority, assessment, labels.get(s.id) || ''),
+      tagGroups: {
+        keyword: s.keywords,
+        source: s.sourceTags,
+        publisher: [String(s.source)],
+        locale: [s.publisher.locale],
+        length: [lengthTag(s.type, s.size, !!s.fullText || !!s.feed_summary, m?.duration || 0)],
+      },
       duration: m?.duration || 0,
       position: m?.position || 0,
       note: notes.get(s.id) || '',
@@ -358,6 +378,7 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
     reports: s.reports,
     state: s.a.state,
     language: s.a.language,
+    locale: s.publisher.locale,
     grades: s.grades,
     assessed: s.assessed,
     why: s.assessment.why,
@@ -390,10 +411,12 @@ export function card(s: Item, reason = '', group: number[] = [], posts: Post[] =
     posts,
     vote: s.vote,
     tags: JSON.parse(s.tags) as string[],
+    tagGroups: s.tagGroups,
+    negatedTags: s.negatedTags,
     entities: JSON.parse(s.entities) as string[],
     reason,
     group,
-    minutes: Math.max(1, Math.ceil((s.size || s.excerpt.length) / 1250)),
+    minutes: Math.max(1, Math.ceil((s.size || s.excerpt.length) / charactersPerMinute)),
   }
 }
 export function info() {
@@ -410,6 +433,10 @@ export function info() {
   }
   return {
     areas: localAreas,
+    savedQueries: all<{ id: number; name: string; state: string }>(
+      'select id, name, state from saved_queries order by name',
+    ).map(({ id, name, state }) => ({ id, name, state: JSON.parse(state) as QueryState })),
+    tagCounts: countTags(active),
     tags: [
       ...active.reduce((m, s) => {
         for (const tag of JSON.parse(s.tags)) m.set(tag, (m.get(tag) || 0) + 1)
@@ -423,6 +450,7 @@ export function info() {
       .map((p) => ({
         id: p.id,
         name: p.name,
+        locale: p.locale,
         site: p.site,
         url: p.url,
         shelf: p.shelf,
@@ -438,6 +466,7 @@ export function info() {
         articleTags: articleTags.get(p.id) ?? [],
         ruleCount: JSON.parse(p.source_rules).length as number,
         manualTags: JSON.parse(p.labels) as string[],
+        negatedTags: JSON.parse(p.negated_labels) as string[],
         category: p.category,
         priority: p.priority,
         autoPriority: p.autoPriority,
@@ -550,9 +579,11 @@ function publicationWindows(category?: string) {
   }
 }
 export function explorePredicates(f: Filter, excludeShared = false) {
-  const positive = f.tags?.map(normalize) || []
-  const negative = f.excludeTags?.map(normalize) || []
-  if (!positive.includes(sharedTag) && excludeShared) negative.push(sharedTag)
+  const locale = f.locale && localeTag(f.locale)
+  const positive = f.tags?.map(tagMatcher) || []
+  const negative = f.excludeTags?.map(tagMatcher) || []
+  if (excludeShared && !f.tags?.some((tag) => normalize(tagName(tag)) === sharedTag))
+    negative.push(tagMatcher(sharedTag))
   const maxTier = buckets.indexOf(f.minReadPriority ?? 'avoid')
   const matchesPriority = (s: Item) =>
     (!f.readPriority || s.readPriority === f.readPriority) && buckets.indexOf(s.readPriority) <= maxTier
@@ -560,12 +591,10 @@ export function explorePredicates(f: Filter, excludeShared = false) {
   const matchesTime = (s: Item) =>
     (from === undefined || s.published >= from) && (until === undefined || s.published < until)
   function matchesBase(s: Item) {
+    if (!matchesLocale(s.publisher.locale, locale)) return false
     if ((f.since && s.published < f.since) || (f.before && s.published >= f.before)) return false
-    if (positive.length || negative.length) {
-      const tags: string[] = JSON.parse(s.tags)
-      if (!positive.every((t) => tags.includes(t)) || negative.some((t) => tags.includes(t)))
-        return false
-    }
+    if (!positive.every((test) => test(s.tagGroups)) || negative.some((test) => test(s.tagGroups)))
+      return false
     return true
   }
   return { matchesBase, matchesTime, matchesPriority }
@@ -609,6 +638,7 @@ export function aggregateStories(
   )
   return {
     total: items.length,
+    tagCounts: countTags(items),
     tags: Object.entries(tags.termsAggregation(100)).map(([name, count]) => ({ name, count })),
     reading: reading.termsAggregation(4),
     readingDistribution: distribution.termsAggregation(4),

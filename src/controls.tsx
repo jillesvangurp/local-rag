@@ -1,10 +1,52 @@
+import { localeLabel } from './locale.ts'
+import { tagTypes, lengthNames, type Tag, type TagType } from '../server/tag-types.ts'
 import { useEffect, useState } from 'react'
-import { Moon, Sun, Monitor, Tags, Plus, Minus, X, SlidersHorizontal } from 'lucide-react'
+import { Cloud, List, Moon, Sun, Monitor, Tags, Plus, Minus, X, SlidersHorizontal } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { tool, type Filter, type Library } from './client.ts'
 
 export const groups = ['News', 'Blogs', 'YouTube', 'Mastodon', 'Bluesky'] as const
+const languageNames = new Intl.DisplayNames('en', { type: 'language' })
+export function LocaleFilter({
+  sources,
+  value,
+  change,
+}: {
+  sources: Library['sources']
+  value?: string
+  change: (locale: string | undefined) => void
+}) {
+  const locales = new Set(sources.map((source) => source.locale))
+  if (value?.includes('-')) locales.add(value)
+  const languages = new Set([...locales].map((tag) => tag.split('-')[0]))
+  if (value && !value.includes('-')) languages.add(value)
+  return (
+    <select
+      className="locale-filter"
+      aria-label="Source language or locale"
+      value={value || ''}
+      onChange={(e) => change(e.target.value || undefined)}
+    >
+      <option value="">All languages</option>
+      <optgroup label="Languages">
+        {[...languages].sort().map((tag) => (
+          <option key={tag} value={tag}>
+            {languageNames.of(tag)}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Source locales">
+        {[...locales].sort().map((tag) => (
+          <option key={tag} value={tag}>
+            {localeLabel(tag)}
+          </option>
+        ))}
+      </optgroup>
+    </select>
+  )
+}
+
 export function Theme() {
   const modes = ['system', 'light', 'dark']
   const [mode, set] = useState(localStorage.getItem('theme') || 'system')
@@ -62,38 +104,131 @@ export function RichText({ text, open }: { text: string; open?: (id: number) => 
   )
 }
 
-export function changeTag(filter: Filter, tag: string, mode: 'include' | 'exclude' | 'remove'): Filter {
-  const tags = (filter.tags || []).filter((t) => t !== tag)
-  const excludeTags = (filter.excludeTags || []).filter((t) => t !== tag)
-  if (mode === 'include') tags.push(tag)
-  if (mode === 'exclude') excludeTags.push(tag)
-  return { ...filter, tags, excludeTags }
+export const typeLabels = {
+  keyword: 'Keywords',
+  source: 'Source tags',
+  publisher: 'Publishers',
+  locale: 'Locales',
+  length: 'Length',
 }
+const tagType = (tag: Tag) => (typeof tag === 'string' ? 'keyword' : tag.type)
+const tagKey = (tag: Tag) => (typeof tag === 'string' ? '#' + tag : tag.type + ':' + tag.value)
+export function tagLabel(tag: Tag, sources: Library['sources'] = []) {
+  if (typeof tag === 'string') return '#' + tag
+  switch (tag.type) {
+    case 'keyword':
+      return '#' + tag.value
+    case 'source':
+      return '@' + tag.value
+    case 'publisher':
+      return sources.find((s) => String(s.id) === tag.value)?.name || 'Source ' + tag.value
+    case 'locale':
+      return tag.value.includes('-') ? localeLabel(tag.value) : languageNames.of(tag.value) || tag.value
+    case 'length':
+      return lengthNames[tag.value as keyof typeof lengthNames] || tag.value
+  }
+}
+
+export function changeTag(filter: Filter, tag: Tag, mode: 'include' | 'exclude' | 'remove'): Filter {
+  const different = (t: Tag) => tagKey(t) !== tagKey(tag)
+  const tags = (filter.tags || []).filter(different)
+  const excludeTags = (filter.excludeTags || []).filter(different)
+  const next = { ...filter, tags, excludeTags }
+  if (typeof tag !== 'string' && tag.type === 'locale') {
+    if (mode === 'include') next.locale = tag.value
+    else if (filter.locale === tag.value) next.locale = undefined
+  } else if (mode === 'include') tags.push(tag)
+  if (mode === 'exclude') excludeTags.push(tag)
+  return next
+}
+
+const alphabetical = new Intl.Collator('en', {
+  sensitivity: 'base',
+  numeric: true,
+  ignorePunctuation: true,
+})
+
 export function TagFilter({
   aggregate = false,
+  saveQuery,
   filter,
   go,
   tags,
+  sources,
 }: {
   filter: Filter
   go: (f: Filter) => void
-  tags: Library['tags']
+  saveQuery?: () => void
+  tags: Library['tagCounts']
+  sources: Library['sources']
   aggregate?: boolean
 }) {
   const [expanded, toggle] = useState(false)
   const [query, search] = useState('')
+  const [more, expand] = useState<TagType>()
+  const [cloud, setCloud] = useState(() => localStorage.getItem('tagView') === 'cloud')
   const fixed = filter.view === 'quiet'
   const [level, setLevel] = useState(filter.minPriority || 1)
   useEffect(() => setLevel(filter.minPriority || 1), [filter.minPriority])
-  const active = [...(filter.tags || []), ...(filter.excludeTags || [])]
-  const term = query.trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ').toLowerCase()
-  const matches = tags
-    .filter((t) => !active.includes(t.name) && t.name.includes(term))
-    .slice(0, expanded ? 18 : aggregate ? 8 : 4)
-  function add(tag: string, negative = false) {
+  const active: Tag[] = [...(filter.tags || []), ...(filter.excludeTags || [])]
+  if (filter.locale) active.push({ type: 'locale', value: filter.locale })
+  const selected = new Set(active.map(tagKey))
+  const negative = /^[-−!]/.test(query.trim())
+  const raw = query.trim().replace(/^[-−!]?\s*/, '')
+  const prefix = raw.startsWith('@') ? 'source' : raw.startsWith('#') ? 'keyword' : undefined
+  const term = raw
+    .replace(/^[#@]*/, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+  const matches = tags.filter(
+    (t) =>
+      (!prefix || prefix === t.type) &&
+      !selected.has(tagKey(t)) &&
+      (!term || tagLabel(t, sources).toLowerCase().includes(term)),
+  )
+  const hints = matches
+    .filter((t) => t.type === 'keyword' || t.type === 'source')
+    .sort((a, b) => b.count - a.count)
+    .slice(0, aggregate ? 8 : 4)
+  function add(tag: Tag, negate = false) {
     if (!tag) return
-    go(changeTag(filter, tag, negative ? 'exclude' : 'include'))
+    const input = typeof tag === 'string' ? tag : { type: tag.type, value: tag.value }
+    go(changeTag(filter, input, negate ? 'exclude' : 'include'))
     search('')
+  }
+  // Keep the scale stable when searching, even with counts spanning several orders of magnitude.
+  const peak = cloud && expanded ? tags.reduce((n, t) => Math.max(n, t.count), 2) : 2
+  function option(t: Library['tagCounts'][number]) {
+    const name = tagLabel(t, sources)
+    return (
+      <div
+        key={tagKey(t)}
+        className={cloud ? 'cloud-tag' : 'token'}
+        data-tag={t.type}
+        style={cloud ? { fontSize: 13 + (17 * Math.log(t.count)) / Math.log(peak) } : undefined}
+      >
+        <button onClick={() => add(t, negative)}>
+          {name} <small>{t.count}</small>
+        </button>
+        <button
+          title={'Exclude ' + name}
+          aria-label={'Exclude ' + (t.type === 'keyword' || t.type === 'source' ? t.value : name)}
+          onClick={() => add(t, true)}
+        >
+          <Minus />
+        </button>
+      </div>
+    )
+  }
+  function submit(negate: boolean) {
+    if (!term || term.length > 64) return
+    if (prefix) return add({ type: prefix, value: term }, negate)
+    const exact = tags.filter(
+      (t) => t.value.toLowerCase() === term || tagLabel(t, sources).toLowerCase() === term,
+    )
+    if (exact.length === 1) add(exact[0], negate)
+    else add(term, negate)
   }
   return (
     <div className="facets">
@@ -109,25 +244,55 @@ export function TagFilter({
           <SlidersHorizontal />
           {aggregate ? 'Tags' : 'Filters'}
         </button>
-        {active.map((t) => (
-          <button
-            key={t}
-            className={'token chosen ' + (filter.excludeTags?.includes(t) ? 'negative' : '')}
-            onClick={() => go(changeTag(filter, t, 'remove'))}
-          >
-            {filter.excludeTags?.includes(t) ? '−' : '#'}
-            {t}
-            <X />
-          </button>
-        ))}
+        {active.map((t) => {
+          const excluded = filter.excludeTags?.includes(t)
+          const label = tagLabel(t, sources)
+          const action = (excluded ? 'Include ' : 'Exclude ') + label
+          return (
+            <div
+              key={tagKey(t)}
+              data-tag={tagType(t)}
+              className={'token chosen ' + (excluded ? 'negative' : '')}
+            >
+              <button
+                title={action}
+                aria-label={action}
+                onClick={() => go(changeTag(filter, t, excluded ? 'include' : 'exclude'))}
+              >
+                {excluded ? <Minus /> : <Plus />}
+                {label}
+              </button>
+              <button
+                aria-label={'Clear filter ' + label}
+                onClick={() => go(changeTag(filter, t, 'remove'))}
+              >
+                <X />
+              </button>
+            </div>
+          )
+        })}
         {!expanded &&
-          matches.map((t) => (
-            <button key={t.name} className="token hint" onClick={() => add(t.name)}>
-              #{t.name} {aggregate && <small>{t.count}</small>}
+          hints.map((t) => (
+            <button
+              key={tagKey(t)}
+              className="token hint"
+              data-tag={t.type}
+              title={typeLabels[t.type]}
+              onClick={() => add(t)}
+            >
+              {tagLabel(t)} {aggregate && <small>{t.count}</small>}
             </button>
           ))}
+        {saveQuery && (
+          <button className="clear" onClick={saveQuery}>
+            Save query
+          </button>
+        )}
         {active.length > 0 && (
-          <button className="clear" onClick={() => go({ ...filter, tags: [], excludeTags: [] })}>
+          <button
+            className="clear"
+            onClick={() => go({ ...filter, locale: undefined, tags: [], excludeTags: [] })}
+          >
             Clear tags
           </button>
         )}
@@ -137,25 +302,30 @@ export function TagFilter({
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              add(term)
+              submit(negative)
             }}
           >
             <Tags />
             <input
               aria-label="Filter by tag"
-              maxLength={64}
-              placeholder="Find or enter a tag"
+              maxLength={65}
+              placeholder="Find a tag or type −tag"
               value={query}
               onChange={(e) => search(e.target.value)}
             />
-            <button className="token chosen" type="submit" disabled={!term}>
+            <button
+              className="token chosen"
+              type="button"
+              disabled={!term}
+              onClick={() => submit(false)}
+            >
               Include
             </button>
             <button
               type="button"
               className="token negative"
               disabled={!term}
-              onClick={() => add(term, true)}
+              onClick={() => submit(true)}
             >
               Exclude
             </button>
@@ -175,19 +345,64 @@ export function TagFilter({
               />
             </label>
           )}
-          <div className="tagline">
-            <small>Match all included tags. Use − to exclude a tag.</small>
-            {matches.map((t) => (
-              <div key={t.name} className="token">
-                <button onClick={() => add(t.name)}>
-                  {t.name} <small>{t.count}</small>
-                </button>
-                <button aria-label={'Exclude ' + t.name} onClick={() => add(t.name, true)}>
-                  <Minus />
-                </button>
-              </div>
-            ))}
+          <div className="tagline tag-tools">
+            <button
+              className="tag-view"
+              onClick={() => {
+                setCloud(!cloud)
+                localStorage.setItem('tagView', cloud ? 'groups' : 'cloud')
+              }}
+            >
+              {cloud ? (
+                <>
+                  <List />
+                  Grouped tags
+                </>
+              ) : (
+                <>
+                  <Cloud />
+                  Tag cloud
+                </>
+              )}
+            </button>
+            <small>
+              Select tags to match all. Click a selected tag to reverse it, or × to clear it.
+            </small>
           </div>
+          {cloud ? (
+            <div className="tagline tag-cloud" role="group" aria-label="Tag cloud">
+              {matches
+                .map((t) => ({
+                  tag: t,
+                  name: t.type === 'publisher' || t.type === 'length' ? tagLabel(t, sources) : t.value,
+                }))
+                .sort((a, b) => alphabetical.compare(a.name, b.name))
+                .map(({ tag }) => option(tag))}
+              {!matches.length && <small>No matching tags</small>}
+            </div>
+          ) : (
+            tagTypes.map((type) => {
+              const group = matches.filter((t) => t.type === type)
+              if (!group.length) return null
+              const limit = type === 'publisher' ? 6 : 10
+              return (
+                <div
+                  className="tagline tag-options"
+                  role="group"
+                  aria-label={typeLabels[type]}
+                  key={type}
+                >
+                  <b>{typeLabels[type]}</b>
+                  {group.slice(0, more === type ? undefined : limit).map(option)}
+                  {group.length > limit && (
+                    <button className="clear" onClick={() => expand(more === type ? undefined : type)}>
+                      {more === type ? 'Less' : '+' + (group.length - limit) + ' more'}
+                    </button>
+                  )}
+                </div>
+              )
+            })
+          )}
         </div>
       )}
     </div>
@@ -198,25 +413,37 @@ export function TagEditor({
   id,
   target,
   tags,
+  negated = [],
   onChange,
   filterBy,
 }: {
   id: number
   target: 'story' | 'source'
   tags: string[]
-  onChange: (tags: string[]) => void
-  filterBy?: (tag: string, exclude: boolean) => void
+  negated?: string[]
+  onChange: (tags: string[], keywords?: string[], negated?: string[]) => void
+  filterBy?: (tag: Tag, exclude: boolean) => void
 }) {
   const [tag, input] = useState('')
   const [busy, set] = useState(false)
   const [error, warn] = useState('')
-  async function edit(name: string, action: 'add' | 'remove') {
-    if (!name.trim() || busy) return
+  const type = target === 'source' ? 'source' : 'keyword'
+  async function edit(name: string, action: 'add' | 'remove' | 'negate') {
+    name = name
+      .trim()
+      .replace(/^[-−!]\s*/, '')
+      .replace(target === 'source' ? /^@/ : /^#/, '')
+    if (!name || busy) return
     set(true)
     warn('')
     try {
-      const r = await tool<{ tags: string[] }>('tag', { id, target, name, action })
-      onChange(r.tags)
+      const r = await tool<{ tags: string[]; keywords?: string[]; negatedTags: string[] }>('tag', {
+        id,
+        target,
+        name,
+        action,
+      })
+      onChange(r.tags, r.keywords, r.negatedTags)
       input('')
     } catch (e) {
       warn(String(e))
@@ -227,30 +454,44 @@ export function TagEditor({
   return (
     <div className="tag-editor">
       <div className="tagline">
-        {tags.map((t) => (
-          <div className="token" key={t}>
-            {filterBy ? (
-              <>
-                <button title={'Show stories tagged ' + t} onClick={() => filterBy(t, false)}>
-                  #{t}
+        {[...tags, ...negated].map((value) => {
+          const denied = negated.includes(value)
+          const t = { type, value } as const
+          return (
+            <div data-tag={type} className={'token' + (denied ? ' negative' : '')} key={value}>
+              {filterBy && !denied ? (
+                <button title={'Show stories tagged ' + value} onClick={() => filterBy(t, false)}>
+                  {tagLabel(t)}
                 </button>
-                <button title={'Exclude ' + t} onClick={() => filterBy(t, true)}>
-                  <Minus />
-                </button>
-              </>
-            ) : (
-              <span>#{t}</span>
-            )}
-            <button disabled={busy} aria-label={'Remove tag ' + t} onClick={() => edit(t, 'remove')}>
-              <X />
-            </button>
-          </div>
-        ))}
+              ) : (
+                <span>
+                  {denied && '−'}
+                  {tagLabel(t)}
+                </span>
+              )}
+              <button
+                disabled={busy}
+                title={denied ? 'Make positive' : 'Negate tag'}
+                aria-label={(denied ? 'Make positive ' : 'Negate tag ') + value}
+                onClick={() => edit(value, denied ? 'add' : 'negate')}
+              >
+                {denied ? <Plus /> : <Minus />}
+              </button>
+              <button
+                disabled={busy}
+                aria-label={'Remove tag ' + value}
+                onClick={() => edit(value, 'remove')}
+              >
+                <X />
+              </button>
+            </div>
+          )
+        })}
       </div>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          void edit(tag, 'add')
+          void edit(tag, /^[-−!]/.test(tag.trim()) ? 'negate' : 'add')
         }}
       >
         <input
@@ -262,6 +503,16 @@ export function TagEditor({
         />
         <button type="submit" className="icon" aria-label="Add tag" disabled={busy || !tag.trim()}>
           <Plus />
+        </button>
+        <button
+          type="button"
+          className="icon"
+          title="Negate tag"
+          aria-label={'Negate ' + target + ' tag'}
+          disabled={busy || !tag.trim()}
+          onClick={() => edit(tag, 'negate')}
+        >
+          <Minus />
         </button>
       </form>
       {error && <small className="error">{error}</small>}

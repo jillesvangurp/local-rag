@@ -386,9 +386,14 @@ function Editor({
               values={draft.defaultTags}
               change={(defaultTags) => change({ ...draft, defaultTags })}
             />
+            <Tags
+              label="Negated tags"
+              values={draft.negatedTags}
+              change={(negatedTags) => change({ ...draft, negatedTags })}
+            />
             <p>
-              Defaults apply before rules run, from top to bottom. Later priorities win. Manual story
-              edits take precedence.
+              Defaults apply before rules run, from top to bottom. Negated tags are suppressed after
+              rules. Manual story edits take precedence.
             </p>
             {draft.rules.map((r, i) => {
               const rules = [...draft.rules]

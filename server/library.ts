@@ -1,3 +1,4 @@
+import { detectLocale } from './locale.ts'
 import { readdir, unlink, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { audioDir } from './paths.ts'
@@ -134,6 +135,7 @@ export function feedSample(feed: Feed, unseenOnly = false) {
     })
   return {
     name: feed.name,
+    locale: detectLocale(feed, feed.entries, feed.language),
     via: feed.via,
     url: feed.url,
     site: feed.site,

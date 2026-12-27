@@ -1,6 +1,8 @@
+import type { Tag, TypedTag } from '../server/tag-types.ts'
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
 import { browseMode } from '../server/browse-mode.ts'
 import { Rules, type OpenRules } from './rules.tsx'
+import { SavedQueries, QueryForm, queryKey, type Query } from './saved-queries.tsx'
 import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
 import { DiscoverSources } from './discover.tsx'
@@ -65,7 +67,16 @@ import '@fontsource-variable/source-serif-4'
 import './style.css'
 import './design.css'
 import { ReaderTree, ReaderList, readerKeys, updateReaderCounts, type ReaderPage } from './reader.tsx'
-import { groups, Theme, TagFilter, TagEditor, changeTag } from './controls.tsx'
+import {
+  groups,
+  Theme,
+  LocaleFilter,
+  TagFilter,
+  TagEditor,
+  changeTag,
+  tagLabel,
+  typeLabels,
+} from './controls.tsx'
 import { Research, Tldr } from './research.tsx'
 import {
   type Filter,
@@ -168,6 +179,16 @@ function Byline({ s }: { s: Card }) {
     </div>
   )
 }
+function storyTags(s: Card, compact: boolean): TypedTag[] {
+  const groups = s.tagGroups
+  const result: TypedTag[] = [{ type: 'locale', value: s.locale }]
+  if (groups.length[0] !== 'unknown') result.push({ type: 'length', value: groups.length[0] })
+  for (const name of groups.source.slice(0, compact ? 1 : 2))
+    result.push({ type: 'source', value: name })
+  for (const name of groups.keyword.slice(0, compact ? 2 : 4))
+    result.push({ type: 'keyword', value: name })
+  return result
+}
 function hasStoryFilters(filter: Filter) {
   return !!(
     filter.category ||
@@ -179,6 +200,7 @@ function hasStoryFilters(filter: Filter) {
     filter.readPriority ||
     filter.tags?.length ||
     filter.excludeTags?.length ||
+    filter.locale ||
     filter.language ||
     filter.minSeconds ||
     filter.maxSeconds ||
@@ -259,8 +281,21 @@ function App() {
   const discovering = place?.page === 'Discover'
   const [mapStories, mapOrder] = useState<{ id: number }[]>([])
   const manageAreas = () => popup('areas')
+  const currentQuery: Query | undefined = readerMode
+    ? { mode: 'reader', scope: readerScope, filter: place?.explore ?? {} }
+    : !place
+      ? { mode: 'browse', filter }
+      : undefined
+  const currentKey = currentQuery && queryKey(currentQuery)
+  const activeQuery = currentKey
+    ? lib?.savedQueries.find((q) => queryKey(q.state) === currentKey)
+    : undefined
+  const editingQuery =
+    dialog === 'savedQuery' ? lib?.savedQueries.find((q) => q.id === Number(url)) : undefined
+  const saveQuery = () => popup('savedQuery')
   const title =
     place?.page ||
+    activeQuery?.name ||
     (filter.query
       ? 'Search results'
       : filter.area ||
@@ -296,7 +331,8 @@ function App() {
   }, [readerKey])
   function navigate(to: Destination, card?: Card) {
     const next = pushEntry(entry, to)
-    if (!next.place && !next.story && (next.filter !== filter || readerMode)) busy(true)
+    if (next !== entry && !next.place && !next.story && (next.filter !== filter || readerMode))
+      busy(true)
     if (next.place?.page === readerName && streamKey(next.place) !== readerKey) busy(true)
     display(next, card)
     if (next === entry) window.scrollTo(0, 0)
@@ -319,9 +355,15 @@ function App() {
     localStorage.setItem('minimum', String(minimum))
     navigate({ filter: { ...f, minPriority: minimum } })
   }
-  function filterBy(tag: string, exclude = false) {
+  function filterBy(tag: Tag, exclude = false) {
     const base = current
-      ? { view: 'all' as const, tags: filter.tags, excludeTags: filter.excludeTags, minPriority: 1 }
+      ? {
+          view: 'all' as const,
+          tags: filter.tags,
+          excludeTags: filter.excludeTags,
+          locale: filter.locale,
+          minPriority: 1,
+        }
       : filter
     go(changeTag(base, tag, exclude ? 'exclude' : 'include'))
   }
@@ -474,7 +516,14 @@ function App() {
         if (active) {
           read(a)
           focusStory((old) =>
-            old?.id === a.id ? { ...old, preview: a.preview, minutes: a.minutes } : a,
+            old?.id === a.id
+              ? {
+                  ...old,
+                  preview: a.preview,
+                  minutes: a.minutes,
+                  tagGroups: { ...old.tagGroups, length: a.tagGroups.length },
+                }
+              : a,
           )
         }
       })
@@ -679,23 +728,23 @@ function App() {
                   : s.preview}
               </p>
             )}
-            {!!s.tags.length && (
-              <div className="tagline story-tags">
-                {s.tags.slice(0, compact ? 2 : 4).map((t) => (
-                  <button
-                    key={t}
-                    className="token"
-                    onKeyDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      filterBy(t)
-                    }}
-                  >
-                    #{t}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="tagline story-tags">
+              {storyTags(s, compact).map((tag) => (
+                <button
+                  key={tag.type + ':' + tag.value}
+                  className="token"
+                  data-tag={tag.type}
+                  title={typeLabels[tag.type]}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    filterBy(tag)
+                  }}
+                >
+                  {tagLabel(tag)}
+                </button>
+              ))}
+            </div>
             {!compact && (
               <div className="metadata">
                 {s.reason === 'Never miss' ? (
@@ -744,6 +793,18 @@ function App() {
     )
   }
   function leftNav() {
+    const savedQueries = lib && (
+      <SavedQueries
+        queries={lib.savedQueries}
+        active={activeQuery?.id}
+        edit={(id) => popup('savedQuery', String(id))}
+        open={(query) =>
+          query.mode === 'reader'
+            ? visit({ page: readerName, scope: query.scope, explore: query.filter })
+            : go(query.filter)
+        }
+      />
+    )
     function standardNav() {
       return (
         <nav>
@@ -753,6 +814,7 @@ function App() {
               className={
                 (discovering && key === 'discover') ||
                 (!place &&
+                  !activeQuery &&
                   filter.view === key &&
                   !filter.area &&
                   !filter.shelf &&
@@ -772,6 +834,7 @@ function App() {
           <button onClick={() => selectStream('all')}>
             <Rss /> {readerName}
           </button>
+          {savedQueries}
           <div className="section">Explore</div>
           <button className={shared ? 'active' : ''} onClick={() => visit({ page: 'Shared links' })}>
             <Link2 />
@@ -873,7 +936,7 @@ function App() {
           {groups.map((group, i) => {
             const sources = lib?.sources.filter((s) => s.shelf === group) ?? []
             const members = sources.filter((s) =>
-              [s.name, s.kind, s.url, ...s.tags]
+              [s.name, s.kind, s.url, s.locale, ...s.tags]
                 .join(' ')
                 .toLowerCase()
                 .includes(sourceQuery.toLowerCase()),
@@ -952,6 +1015,7 @@ function App() {
         </div>
         {readerMode && !story ? (
           <ReaderTree
+            savedQueries={savedQueries}
             sources={lib?.sources ?? []}
             counts={page.counts}
             scope={readerScope}
@@ -1115,8 +1179,24 @@ function App() {
                 talk(true)
               }}
               follow={(url) => popup('follow', url)}
-              edit={(tags) => {
-                focusStory((old) => (old?.id === current.id ? { ...old, tags } : old))
+              edit={(tags, keywords, negatedTags) => {
+                focusStory((old) =>
+                  old?.id === current.id
+                    ? {
+                        ...old,
+                        tags,
+                        negatedTags: negatedTags ?? old.negatedTags,
+                        tagGroups: {
+                          ...old.tagGroups,
+                          keyword: keywords ?? tags.filter((t) => !old.tagGroups.source.includes(t)),
+                          source: (
+                            lib.sources.find((s) => s.id === old.source)?.manualTags ??
+                            old.tagGroups.source
+                          ).filter((t) => tags.includes(t)),
+                        },
+                      }
+                    : old,
+                )
                 update()
               }}
             />
@@ -1251,8 +1331,11 @@ function App() {
               <button
                 key={name}
                 className="token"
+                data-tag="keyword"
                 title={'Show all matching articles from ' + selected.name}
-                onClick={() => go({ source: selected.id, view: 'all', tags: [name] })}
+                onClick={() =>
+                  go({ source: selected.id, view: 'all', tags: [{ type: 'keyword', value: name }] })
+                }
               >
                 #{name} · {count}
               </button>
@@ -1265,6 +1348,7 @@ function App() {
             target="source"
             id={selected.id}
             tags={selected.manualTags}
+            negated={selected.negatedTags}
             onChange={update}
             filterBy={filterBy}
           />
@@ -1386,9 +1470,37 @@ function App() {
           <NewsFilters areas={lib.areas} filter={filter} go={go} manage={manageAreas} />
         )}
         {filter.view !== 'history' ? (
-          <StoryExplorer facets={page.facets} filter={filter} go={go} loading={loading} />
+          <StoryExplorer
+            saveQuery={saveQuery}
+            sources={lib?.sources ?? []}
+            facets={page.facets}
+            filter={filter}
+            go={go}
+            loading={loading}
+          />
         ) : (
-          lib && <TagFilter filter={filter} tags={lib.tags} go={go} />
+          lib && (
+            <>
+              <LocaleFilter
+                sources={lib.sources}
+                value={filter.locale}
+                change={(locale) =>
+                  go(
+                    locale
+                      ? changeTag(filter, { type: 'locale', value: locale }, 'include')
+                      : { ...filter, locale },
+                  )
+                }
+              />
+              <TagFilter
+                saveQuery={saveQuery}
+                filter={filter}
+                sources={lib.sources}
+                tags={lib.tagCounts}
+                go={go}
+              />
+            </>
+          )
         )}
         <ExtraFilters key={JSON.stringify(filter)} filter={filter} go={go} />
         {loading ? (
@@ -1574,6 +1686,8 @@ function App() {
           {readerMode && (
             <div hidden={!!story}>
               <StoryExplorer
+                saveQuery={saveQuery}
+                sources={lib?.sources ?? []}
                 reader
                 facets={page.facets}
                 filter={place?.explore ?? {}}
@@ -1624,6 +1738,7 @@ function App() {
                 sources: 'Manage sources',
                 settings: 'Settings',
                 topic: 'Track a topic',
+                savedQuery: editingQuery ? 'Edit saved query' : 'Save query',
                 areas: 'Local news areas',
               } as Record<string, string>
             )[dialog]
@@ -1687,6 +1802,14 @@ function App() {
                 }
                 update()
               }}
+            />
+          )}
+          {dialog === 'savedQuery' && lib && (
+            <QueryForm
+              saved={editingQuery}
+              current={currentQuery}
+              sources={lib.sources}
+              change={change}
             />
           )}
           {dialog === 'topic' && (

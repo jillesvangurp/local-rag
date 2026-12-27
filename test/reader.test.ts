@@ -957,3 +957,58 @@ test('Reader Explore filters the list, tree and bulk read selection before pagin
     [5],
   )
 })
+
+test('source locales default to English and accept regional feeds and manual corrections', async () => {
+  const { detectLocale } = await import('../server/locale.ts')
+  const url = 'https://example.org/feed'
+  assert.equal(detectLocale({ url }, []), 'en-US')
+  assert.equal(detectLocale({ url }, [], 'nl'), 'nl-NL')
+  assert.equal(detectLocale({ url }, [], 'invalid'), 'en-US')
+  assert.equal(detectLocale({ url, newsroom: 'United Kingdom' }, [], 'en'), 'en-GB')
+  assert.equal(
+    feedSample(parseFeed('<feed xml:lang="de-AT"><title>Wien</title></feed>', url)).locale,
+    'de-AT',
+  )
+  assert.equal(
+    detectLocale({ url }, [
+      {
+        title: 'Nieuws',
+        excerpt:
+          'De regering heeft vandaag bekendgemaakt dat het nieuwe plan voor het openbaar vervoer volgende week wordt besproken.',
+      },
+    ]),
+    'nl-NL',
+  )
+  await assert.rejects(execute('edit_source', { id: 1, locale: 'nl' }))
+  await assert.rejects(execute('edit_source', { id: 1, locale: 'zz-XX' }))
+  await execute('edit_source', { id: 1, locale: 'zh_hant_tw' })
+  await execute('edit_source', { id: 1, priority: 4 })
+  assert.equal(info().sources.find((s) => s.id === 1)?.locale, 'zh-Hant-TW')
+})
+
+test('source locale filters apply to existing stories, counts and bulk read before paging', async () => {
+  const { readerStream, markReaderRead } = await import('../server/reader.ts')
+  ingest(1, [entry(1), entry(2, 1)])
+  ingest(2, [entry(3)])
+  ingest(3, [entry(4)])
+  assert.equal((await browse({ view: 'all', locale: 'nl' })).stories.length, 0)
+  await execute('edit_source', { id: 1, locale: 'nl_NL' })
+  await execute('edit_source', { id: 2, locale: 'nl-BE' })
+  const result = await browse({ view: 'all', locale: 'nl', aggregate: true, limit: 1 })
+  assert.equal(result.facets?.total, 3)
+  assert.equal(result.stories.length, 1)
+  const exact = (await execute('browse', { view: 'all', locale: 'NL-be' })) as typeof result
+  assert.deepEqual(
+    exact.stories.map((s) => s.locale),
+    ['nl-BE'],
+  )
+  const filter = { locale: 'nl-NL' }
+  const page = readerStream({ scope: 'all', filter, limit: 1 })
+  assert.deepEqual(page.counts?.unread, { 1: 2 })
+  assert.equal(page.facets?.total, 2)
+  assert.equal(page.more, true)
+  const { marked } = markReaderRead({ scope: 'all', filter, through: page.counts!.through })
+  assert.deepEqual(marked, [1, 2])
+  assert.equal(story(3)?.seen, 0)
+  assert.equal(story(4)?.seen, 0)
+})

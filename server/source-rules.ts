@@ -30,13 +30,20 @@ export const ruleSchema = z.strictObject({
 })
 export const configSchema = z.strictObject({
   defaultTags: z.array(tags.element),
+  negatedTags: z.array(tags.element).default([]),
   rules: z.array(ruleSchema).max(50),
 })
 export type SourceRule = z.infer<typeof ruleSchema>
 export type RuleConfig = z.infer<typeof configSchema>
 
-export function storedConfig(row: Pick<Source, 'labels' | 'source_rules'>): RuleConfig {
-  return { defaultTags: JSON.parse(row.labels), rules: JSON.parse(row.source_rules) }
+export function storedConfig(
+  row: Pick<Source, 'labels' | 'negated_labels' | 'source_rules'>,
+): RuleConfig {
+  return {
+    defaultTags: JSON.parse(row.labels),
+    negatedTags: JSON.parse(row.negated_labels),
+    rules: JSON.parse(row.source_rules),
+  }
 }
 
 function cleanTags(values: string[]) {
@@ -93,6 +100,9 @@ function matchesField(
 // library, so a later classifier result cannot overwrite a user's rules.
 export function compileRules(config: RuleConfig) {
   const defaults = cleanTags(config.defaultTags)
+  const negatedTags = cleanTags(config.negatedTags)
+  if (defaults.some((name) => negatedTags.includes(name)))
+    throw Error('A source tag cannot be both added and negated')
   const compiled = config.rules.map((r, i) => {
     try {
       const addTags = cleanTags(r.addTags)
@@ -131,10 +141,19 @@ export function compileRules(config: RuleConfig) {
       priority = rule.priority ?? priority
       markRead ||= rule.markRead
     }
-    for (const [name, allowed] of Object.entries(JSON.parse(s.overrides))) edit(name, !!allowed)
+    // Source exclusions suppress automatic labels, but explicit story edits still win.
+    for (const name of negatedTags) edit(name, false)
+    const negated: string[] = []
+    for (const [name, allowed] of Object.entries(JSON.parse(s.overrides))) {
+      if (allowed === null) negated.push(name)
+      edit(name, !!allowed)
+    }
     // An explicit Mark unread clears seen and sets ignore_visit. Never turn
     // automatic reads into positive engagement or overwrite that choice.
-    return { tags: [...tags], own, matches, priority, ruleRead: markRead && !s.ignore_visit }
+    return { tags: [...tags], own, negated, matches, priority, ruleRead: markRead && !s.ignore_visit }
   }
-  return { apply, config: { defaultTags: defaults, rules: compiled.map(({ rule }) => rule) } }
+  return {
+    apply,
+    config: { defaultTags: defaults, negatedTags, rules: compiled.map(({ rule }) => rule) },
+  }
 }

@@ -220,3 +220,127 @@ test('AI gets one correction for invalid regexes and cannot save its own proposa
   assert.equal(calls, 4)
   assert.equal((await get()).config.rules.length, 0)
 })
+
+test('typed tags separate keywords, source labels, publisher, locale and length before pagination', async () => {
+  const { readerStream, markReaderRead } = await import('../server/reader.ts')
+  editTag('source', 1, 'sports', 'add')
+  editTag('story', 3, 'sports', 'add')
+  run("update sources set locale='nl-BE' where id=1")
+  run('update stories set body=? where id=1', 'a'.repeat(6250))
+  run("update stories set body='Brief article' where id=2")
+  const keyword = { type: 'keyword', value: 'sports' } as const
+  const label = { type: 'source', value: 'sports' } as const
+  const publisher = { type: 'publisher', value: '1' } as const
+  const locale = { type: 'locale', value: 'nl-BE' } as const
+  const length = { type: 'length', value: 'short' } as const
+  const all = await browse({ view: 'all', aggregate: true, limit: 1 })
+  assert.equal(all.stories.length, 1)
+  assert.deepEqual(all.stories[0].tagGroups, {
+    keyword: ['sports'],
+    source: ['sports'],
+    publisher: ['1'],
+    locale: ['nl-BE'],
+    length: ['long'],
+  })
+  for (const tag of [keyword, label, publisher, locale, length]) {
+    const count = tag === length ? 1 : 2
+    assert.equal(
+      all.facets?.tagCounts.find((t) => t.type === tag.type && t.value === tag.value)?.count,
+      count,
+    )
+    const page = (await execute('browse', { view: 'all', excludeTags: [tag] })) as typeof all
+    assert.equal(page.stories.length, 3 - count)
+  }
+  assert.equal((await browse({ view: 'all', tags: ['sports'] })).stories.length, 3)
+  assert.deepEqual(
+    (await browse({ view: 'all', tags: [keyword], excludeTags: [label] })).stories.map((s) => s.id),
+    [3],
+  )
+  const filter = { tags: [label, publisher, locale, length], excludeTags: [keyword] }
+  const page = readerStream({ scope: 'all', limit: 1, filter })
+  assert.deepEqual(page.counts?.unread, { 1: 1 })
+  assert.deepEqual(markReaderRead({ scope: 'all', filter, through: page.counts!.through }).marked, [2])
+  assert.equal(story(1)?.seen, 0)
+  assert.equal(story(3)?.seen, 0)
+  assert.deepEqual(details(3).tagGroups.length, ['unknown'])
+  run("update sources set category='video' where id=1")
+  run('insert into media_index(story,duration) values(1,299),(2,300)')
+  assert.deepEqual(details(1).tagGroups.length, ['short'])
+  assert.deepEqual(details(2).tagGroups.length, ['long'])
+})
+test('explicit negations survive reclassification and clearing restores defaults', async () => {
+  await execute('tag', { target: 'story', id: 1, name: 'Sports', action: 'negate' })
+  run(`update stories set tags='["sports","science"]' where id=1`)
+  assert.deepEqual(details(1).tags, ['science'])
+  assert.deepEqual(details(1).negatedTags, ['sports'])
+  editTag('story', 1, 'sports', 'remove')
+  assert.deepEqual(details(1).tags, ['sports', 'science'])
+  assert.deepEqual(details(1).negatedTags, [])
+  const revision = (await get()).revision
+  editTag('source', 1, 'sports', 'negate')
+  assert.notEqual((await get()).revision, revision)
+  assert.deepEqual((await get()).config.negatedTags, ['sports'])
+  assert.deepEqual(details(1).tags, ['science'])
+  ingest(1, [entry('Football', 4)])
+  run(`update stories set tags='["sports"]' where id=4`)
+  assert.deepEqual(details(4).tags, [])
+  editTag('story', 4, 'sports', 'add')
+  assert.deepEqual(details(4).tags, ['sports'])
+  editTag('source', 1, 'sports', 'remove')
+  assert.deepEqual(details(1).tags, ['sports', 'science'])
+})
+
+test('saved queries retain full browse and Reader filters, and resolve against new stories', async () => {
+  const name = 'Daily highlights'
+  const state = {
+    mode: 'browse',
+    filter: {
+      view: 'all',
+      source: 1,
+      category: 'news',
+      query: 'tram',
+      latest: true,
+      locale: 'en-US',
+      tags: [{ type: 'length', value: 'short' }],
+      excludeTags: [{ type: 'keyword', value: 'sports' }],
+      hideRead: true,
+      minPriority: 3,
+      minReadPriority: 'skim',
+      publishedHours: 24,
+      publicationRange: { from: 100, until: 200 },
+      minSeconds: 30,
+      maxSeconds: 600,
+      minScores: { evidence: 60 },
+      annotated: true,
+    },
+  }
+  await execute('save_query', { name, state })
+  const [saved] = info().savedQueries
+  assert.deepEqual(saved.state, state)
+  await assert.rejects(execute('save_query', { name: name.toLowerCase(), state }), /already/)
+  await assert.rejects(
+    execute('save_query', { name: 'invalid', state: { mode: 'browse', filter: { offset: 10 } } }),
+  )
+  await assert.rejects(
+    execute('save_query', {
+      name: 'invalid',
+      state: { mode: 'reader', scope: 'all', filter: { minReadPriority: 'bad' } },
+    }),
+  )
+  const reader = {
+    mode: 'reader',
+    scope: 1,
+    filter: { excludeTags: state.filter.excludeTags, publishedHours: 24 },
+  }
+  await execute('save_query', { id: saved.id, name: 'Daily', state: reader })
+  const [updated] = info().savedQueries
+  assert.deepEqual(updated, { id: saved.id, name: 'Daily', state: reader })
+  const count = async () =>
+    ((await execute('reader_stream', updated.state)) as { stories: unknown[] }).stories.length
+  assert.equal(await count(), 1)
+  ingest(1, [entry('More news', 4)])
+  assert.equal(await count(), 2)
+  await execute('remove_query', { id: saved.id })
+  assert.deepEqual(info().savedQueries, [])
+  assert.equal(await count(), 2)
+})

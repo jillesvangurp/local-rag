@@ -1,3 +1,4 @@
+import { localeLabel } from './locale.ts'
 import { useState } from 'react'
 import { ArrowUpRight, Plus } from 'lucide-react'
 import type { previewFeed } from '../server/library.ts'
@@ -48,7 +49,7 @@ export function FeedPreview({ url, selector }: { url: string; selector: string }
         <Site url={value.site} />
       </div>
       <small>
-        {value.kind}
+        {value.kind} {value.locale && <>· {localeLabel(value.locale)}</>}
         {value.via && ' via ' + value.via} ·{' '}
         {value.count > value.articles.length ? `Showing ${value.articles.length} of ` : ''}
         {value.count} recent {value.count === 1 ? 'story' : 'stories'}

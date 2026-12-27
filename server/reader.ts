@@ -1,3 +1,5 @@
+import { lengthNames, tagTypes } from './tag-types.ts'
+import { localeFilter } from './locale.ts'
 import { z } from 'zod'
 import { buckets } from './editorial.ts'
 import { run } from './db.ts'
@@ -8,7 +10,31 @@ const id = z.number().int().positive()
 export const readerScope = z.union([z.literal('all'), z.literal('starred'), z.enum(shelves), id])
 export type ReaderScope = z.infer<typeof readerScope>
 const period = z.number().int().nonnegative()
+const name = z.string().trim().min(1).max(64)
+const tagList = z
+  .array(
+    z.union([
+      name,
+      z
+        .strictObject({
+          type: z.enum(tagTypes),
+          value: name,
+        })
+        .refine((tag) => {
+          if (tag.type === 'locale') return localeFilter.safeParse(tag.value).success
+          if (tag.type === 'publisher') return /^[1-9]\d*$/.test(tag.value)
+          if (tag.type === 'length') return Object.hasOwn(lengthNames, tag.value)
+          return true
+        }, 'Invalid tag value'),
+    ]),
+  )
+  .max(30)
+  .optional()
+  .describe(
+    'Plain tag names or typed tags. Source matches subscription labels, publisher uses the source ID as a string, locale accepts en or en-GB, length is long, short or unknown.',
+  )
 export const exploreOptions = z.strictObject({
+  locale: localeFilter.optional(),
   publishedHours: id.max(2160).optional(),
   publicationRange: z.object({ from: period.optional(), until: period.optional() }).optional(),
   readPriority: z.enum(buckets).optional(),
@@ -16,8 +42,8 @@ export const exploreOptions = z.strictObject({
   hideRead: z.boolean().optional(),
   since: period.optional(),
   before: period.optional(),
-  tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
-  excludeTags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+  tags: tagList,
+  excludeTags: tagList,
 })
 export type ReaderFilter = z.infer<typeof exploreOptions>
 export const readerOptions = z.object({

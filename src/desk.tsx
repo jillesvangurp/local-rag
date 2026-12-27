@@ -838,7 +838,7 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
     filter.annotated
   return (
     <details className="desk advanced" open={active ? true : undefined}>
-      <summary>Language, media, quality &amp; notes{active ? ' · active' : ''}</summary>
+      <summary>Article language, media, quality &amp; notes{active ? ' · active' : ''}</summary>
       <form
         className="desk-controls"
         onSubmit={(e) => {
@@ -859,8 +859,8 @@ export function ExtraFilters({ filter, go }: { filter: Filter; go: Nav['go'] }) 
           })
         }}
       >
-        <select name="language" aria-label="Language" defaultValue={filter.language}>
-          <option value="">All languages</option>
+        <select name="language" aria-label="Detected article language" defaultValue={filter.language}>
+          <option value="">Any article language</option>
           {['en', 'de', 'nl', 'fr', 'it', 'es', 'pt', 'pl', 'ru', 'uk', 'zh', 'ja', 'und'].map((k) => (
             <option value={k} key={k}>
               {k === 'und' ? 'Unknown' : new Intl.DisplayNames(['en'], { type: 'language' }).of(k)}
