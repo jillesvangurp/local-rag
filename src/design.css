@@ -1,19 +1,19 @@
 :root {
-  --tag-source: #164f99;
+  --tag-source: #443fa6;
   --tag-publisher: #9c365d;
-  --tag-language: #006c78;
+  --tag-language: #06589b;
   --tag-locale: #71389a;
   --tag-length: #8a4b09;
   --blue: #167794;
   --amber: #9f6b08;
   --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  --surface: #f6f7f3;
-  --hover: #edf1ed;
-  --tint: #eef4f0;
-  --quiet: #52625a;
+  --surface: #effbf5;
+  --hover: #ccf4de;
+  --tint: #dff8eb;
+  --quiet: #244b40;
   --negative: #9b4533;
   --negative-bg: #fff0eb;
-  --solid: #146149;
+  --solid: var(--green);
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -25,7 +25,7 @@
   --ink: #e6f4ea;
   --soft: #98ae9f;
   --quiet: #bfd1c5;
-  --green: #41fc88;
+  --green: var(--electric);
   --pale: #0b311b;
   --negative: #ff9986;
   --negative-bg: #402a25;
@@ -41,30 +41,44 @@
 :root[data-theme='dark'] .brand img {
   filter: brightness(2.4) saturate(1.7) hue-rotate(-18deg);
 }
-:root[data-theme='dark'] .brand {
+.brand {
   color: var(--green);
 }
-:root[data-theme='dark'] .brand::after {
+.brand::after {
   content: '';
   width: 7px;
   height: 0.72em;
   background: currentColor;
+}
+:root[data-theme='dark'] .brand::after {
   box-shadow: 0 0 10px #41fc8844;
 }
-:root[data-theme='dark'] :is(.section, .heading time, nav small, .by time, .rank) {
+:is(.section, .heading time, nav small, .by time, .rank) {
   font-family: var(--mono);
+}
+:root[data-theme='light'] .sidebar {
+  background: var(--tint);
+}
+:root[data-theme='light'] nav :is(button.active, .saved-query button[aria-current]) {
+  background: #063d2b;
+  color: #70ffa7;
+  box-shadow: inset 3px 0 var(--electric);
+  border-radius: 3px;
+}
+:root[data-theme='light'] nav button.active small {
+  color: inherit;
 }
 :root[data-theme='dark'] nav > button.active {
   box-shadow: inset 2px 0 var(--green);
   border-radius: 3px;
 }
-:root[data-theme='dark'] .tools > .primary {
-  background: var(--green);
-  color: #041509;
+.tools > .primary {
+  background: var(--electric);
+  color: #052814;
   border-radius: 6px;
 }
-:root[data-theme='dark'] .tools > .primary:hover {
-  background: #8fffb3;
+:root[data-theme='dark'] .tools > .primary {
+  color: #041509;
 }
 :root[data-theme='dark'] .never {
   background: #43351b;
@@ -79,6 +93,9 @@ dialog {
 }
 :root[data-theme='dark'] .primary:hover {
   background: #16844b;
+}
+:root .tools > .primary:hover {
+  background: #8fffb3;
 }
 .brand-row {
   display: flex;

@@ -1,10 +1,11 @@
 :root {
-  --ink: #1d2825;
-  --soft: #607066;
-  --rule: #e4e6e1;
-  --paper: #fff;
-  --green: #146149;
-  --pale: #e2eee7;
+  --ink: #07291f;
+  --soft: #42645b;
+  --rule: #c1dfd0;
+  --paper: #fcfffd;
+  --green: #006a42;
+  --pale: #baf9d6;
+  --electric: #41fc88;
   --serif: 'Source Serif 4 Variable', Georgia, serif;
   --rail: 246px;
   font:
@@ -574,8 +575,8 @@ article {
   margin-right: 5px;
 }
 .never {
-  background: #fbf1db;
-  color: #936414;
+  background: #ffe598;
+  color: #734100;
 }
 .actions {
   gap: 3px;

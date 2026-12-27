@@ -1,11 +1,11 @@
 .gr-tree,
 .gr-list {
-  --gr-link: #154fa0;
-  --gr-bar: #e5eefb;
-  --gr-line: #b6cbe8;
-  --gr-accent: #5685c6;
-  --gr-highlight: #f0f5fd;
-  --gr-read: #f4f4f4;
+  --gr-link: var(--green);
+  --gr-bar: var(--pale);
+  --gr-line: #97cbb1;
+  --gr-accent: #158457;
+  --gr-highlight: var(--tint);
+  --gr-read: #edf4f0;
   font:
     13px Arial,
     sans-serif;
