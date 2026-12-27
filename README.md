@@ -212,7 +212,7 @@ Use `j` and `k` to open the next or previous item, `n` and `p` to scan headlines
 
 ### Explore stories
 
-Open **Tags** in **Explore** to combine different kinds of tags. Green keywords such as `#technology` describe an article. Blue source tags such as `@technology` apply to a subscription. You can also select individual publishers. Purple locale tags show the region flag and code. Amber length tags use five minutes as the cutoff for long form, based on the reading estimate or media duration. A short teaser or missing duration leaves the length unknown.
+Open **Tags** in **Explore** to combine different kinds of tags. Green keywords such as `#technology` describe an article. Blue source tags such as `@technology` apply to a subscription. You can also select individual publishers. Teal language tags such as **Dutch** cover all regions for that language. Purple locale tags show the region flag and code. Choose **Dutch** and exclude **nl-BE** to hide just the Belgian Dutch sources. Amber length tags use five minutes as the cutoff for long form, based on the reading estimate or media duration. A short teaser or missing duration leaves the length unknown.
 
 Click a tag to include it or use **−** to exclude it. Click a selected tag to reverse the filter and **×** to clear it. You can also type `-#sports` or `-@technology`. All included tags must match. Exclusions hide any matching item.
 

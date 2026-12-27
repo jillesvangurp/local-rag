@@ -2,7 +2,7 @@ import { useState, useRef } from 'react'
 import { ChartNoAxesColumn, ChevronDown, Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { browseMode } from '../server/browse-mode.ts'
 import type { Filter, Page, Library } from './client.ts'
-import { LocaleFilter, TagFilter, changeTag, tagLabel } from './controls.tsx'
+import { LocaleFilter, localeSelection, TagFilter, changeTag, tagLabel } from './controls.tsx'
 import './explore.css'
 
 const hour = 3600000
@@ -329,9 +329,7 @@ export function StoryExplorer({
           sources={sources}
           value={filter.locale}
           change={(locale) =>
-            locale
-              ? go(changeTag(filter, { type: 'locale', value: locale }, 'include'))
-              : change({ locale })
+            locale ? go(changeTag(filter, localeSelection(locale), 'include')) : change({ locale })
           }
         />
         <button

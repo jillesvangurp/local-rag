@@ -997,6 +997,28 @@ test('source locale filters apply to existing stories, counts and bulk read befo
   const result = await browse({ view: 'all', locale: 'nl', aggregate: true, limit: 1 })
   assert.equal(result.facets?.total, 3)
   assert.equal(result.stories.length, 1)
+  const dutch = { type: 'language', value: 'nl' } as const
+  const belgian = { type: 'locale', value: 'nl-BE' } as const
+  assert.deepEqual(
+    result.facets?.tagCounts.find((t) => t.type === 'language'),
+    { ...dutch, count: 3 },
+  )
+  const regional = (await execute('browse', {
+    view: 'all',
+    tags: [dutch],
+    excludeTags: [belgian],
+  })) as typeof result
+  assert.deepEqual(
+    regional.stories.map((s) => s.locale),
+    ['nl-NL', 'nl-NL'],
+  )
+  const excluded = readerStream({ scope: 'all', filter: { excludeTags: [dutch] }, limit: 10 })
+  assert.deepEqual(
+    excluded.stories.map((s) => s.id),
+    [4],
+  )
+  assert.deepEqual(excluded.counts?.unread, { 3: 1 })
+  await assert.rejects(execute('browse', { tags: [{ type: 'language', value: 'nl-BE' }] }))
   const exact = (await execute('browse', { view: 'all', locale: 'NL-be' })) as typeof result
   assert.deepEqual(
     exact.stories.map((s) => s.locale),

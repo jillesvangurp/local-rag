@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowUpRight, BookOpen, ChevronDown, LoaderCircle, Plus, Search, Sparkles } from 'lucide-react'
 import type { People, Explore } from '../server/insights.ts'
 import { tool, type Card, type Article, type Library, type Filter } from './client.ts'
-import type { Tag, TypedTag } from '../server/tag-types.ts'
+import { sourceLanguage, type Tag, type TypedTag } from '../server/tag-types.ts'
 import { RichText, TagEditor, tagLabel } from './controls.tsx'
 import { SocialProfiles } from './profiles.tsx'
 import { Priority, SourceGroup } from './panels.tsx'
@@ -129,8 +129,10 @@ export function Research({
       </div>
     )
   }
+  const locale = publisher?.locale || item.locale
   const metadata: TypedTag[] = [
-    { type: 'locale', value: publisher?.locale || item.locale },
+    { type: 'language', value: sourceLanguage(locale) },
+    { type: 'locale', value: locale },
     { type: 'length', value: item.tagGroups.length[0] },
     ...item.tagGroups.source.map((value) => ({ type: 'source' as const, value })),
   ]

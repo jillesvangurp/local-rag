@@ -221,7 +221,7 @@ test('AI gets one correction for invalid regexes and cannot save its own proposa
   assert.equal((await get()).config.rules.length, 0)
 })
 
-test('typed tags separate keywords, source labels, publisher, locale and length before pagination', async () => {
+test('typed tags separate keywords, source labels, publisher, language, locale and length before pagination', async () => {
   const { readerStream, markReaderRead } = await import('../server/reader.ts')
   editTag('source', 1, 'sports', 'add')
   editTag('story', 3, 'sports', 'add')
@@ -231,6 +231,7 @@ test('typed tags separate keywords, source labels, publisher, locale and length 
   const keyword = { type: 'keyword', value: 'sports' } as const
   const label = { type: 'source', value: 'sports' } as const
   const publisher = { type: 'publisher', value: '1' } as const
+  const language = { type: 'language', value: 'nl' } as const
   const locale = { type: 'locale', value: 'nl-BE' } as const
   const length = { type: 'length', value: 'short' } as const
   const all = await browse({ view: 'all', aggregate: true, limit: 1 })
@@ -239,10 +240,11 @@ test('typed tags separate keywords, source labels, publisher, locale and length 
     keyword: ['sports'],
     source: ['sports'],
     publisher: ['1'],
+    language: ['nl'],
     locale: ['nl-BE'],
     length: ['long'],
   })
-  for (const tag of [keyword, label, publisher, locale, length]) {
+  for (const tag of [keyword, label, publisher, language, locale, length]) {
     const count = tag === length ? 1 : 2
     assert.equal(
       all.facets?.tagCounts.find((t) => t.type === tag.type && t.value === tag.value)?.count,
@@ -256,7 +258,7 @@ test('typed tags separate keywords, source labels, publisher, locale and length 
     (await browse({ view: 'all', tags: [keyword], excludeTags: [label] })).stories.map((s) => s.id),
     [3],
   )
-  const filter = { tags: [label, publisher, locale, length], excludeTags: [keyword] }
+  const filter = { tags: [label, publisher, language, locale, length], excludeTags: [keyword] }
   const page = readerStream({ scope: 'all', limit: 1, filter })
   assert.deepEqual(page.counts?.unread, { 1: 1 })
   assert.deepEqual(markReaderRead({ scope: 'all', filter, through: page.counts!.through }).marked, [2])
@@ -330,7 +332,11 @@ test('saved queries retain full browse and Reader filters, and resolve against n
   const reader = {
     mode: 'reader',
     scope: 1,
-    filter: { excludeTags: state.filter.excludeTags, publishedHours: 24 },
+    filter: {
+      locale: 'en',
+      excludeTags: [...state.filter.excludeTags, { type: 'language', value: 'de' }],
+      publishedHours: 24,
+    },
   }
   await execute('save_query', { id: saved.id, name: 'Daily', state: reader })
   const [updated] = info().savedQueries
@@ -340,6 +346,11 @@ test('saved queries retain full browse and Reader filters, and resolve against n
   assert.equal(await count(), 1)
   ingest(1, [entry('More news', 4)])
   assert.equal(await count(), 2)
+  await execute('edit_source', { id: 1, locale: 'en-GB' })
+  assert.equal(await count(), 2)
+  await execute('edit_source', { id: 1, locale: 'de-DE' })
+  assert.equal(await count(), 0)
+  await execute('edit_source', { id: 1, locale: 'en-US' })
   await execute('remove_query', { id: saved.id })
   assert.deepEqual(info().savedQueries, [])
   assert.equal(await count(), 2)

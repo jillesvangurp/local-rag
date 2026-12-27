@@ -1,6 +1,7 @@
 :root {
   --tag-source: #164f99;
   --tag-publisher: #9c365d;
+  --tag-language: #006c78;
   --tag-locale: #71389a;
   --tag-length: #8a4b09;
   --blue: #167794;
@@ -31,6 +32,7 @@
   --solid: #10743e;
   --tag-source: #94beff;
   --tag-publisher: #ffabc9;
+  --tag-language: #5de3e0;
   --tag-locale: #d6a5ff;
   --tag-length: #ffc578;
   --blue: #66d8ff;
@@ -708,6 +710,9 @@ dialog {
 }
 [data-tag='publisher'] {
   --tag-color: var(--tag-publisher);
+}
+[data-tag='language'] {
+  --tag-color: var(--tag-language);
 }
 [data-tag='locale'] {
   --tag-color: var(--tag-locale);

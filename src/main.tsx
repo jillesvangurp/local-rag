@@ -71,6 +71,7 @@ import {
   groups,
   Theme,
   LocaleFilter,
+  localeSelection,
   TagFilter,
   TagEditor,
   changeTag,
@@ -181,7 +182,10 @@ function Byline({ s }: { s: Card }) {
 }
 function storyTags(s: Card, compact: boolean): TypedTag[] {
   const groups = s.tagGroups
-  const result: TypedTag[] = [{ type: 'locale', value: s.locale }]
+  const result: TypedTag[] = [
+    { type: 'language', value: groups.language[0] },
+    { type: 'locale', value: s.locale },
+  ]
   if (groups.length[0] !== 'unknown') result.push({ type: 'length', value: groups.length[0] })
   for (const name of groups.source.slice(0, compact ? 1 : 2))
     result.push({ type: 'source', value: name })
@@ -1487,7 +1491,7 @@ function App() {
                 change={(locale) =>
                   go(
                     locale
-                      ? changeTag(filter, { type: 'locale', value: locale }, 'include')
+                      ? changeTag(filter, localeSelection(locale), 'include')
                       : { ...filter, locale },
                   )
                 }

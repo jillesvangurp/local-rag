@@ -1,5 +1,5 @@
 import { lengthNames, tagTypes } from './tag-types.ts'
-import { localeFilter } from './locale.ts'
+import { languageFilter, localeFilter } from './locale.ts'
 import { z } from 'zod'
 import { buckets } from './editorial.ts'
 import { run } from './db.ts'
@@ -21,6 +21,7 @@ const tagList = z
           value: name,
         })
         .refine((tag) => {
+          if (tag.type === 'language') return languageFilter.safeParse(tag.value).success
           if (tag.type === 'locale') return localeFilter.safeParse(tag.value).success
           if (tag.type === 'publisher') return /^[1-9]\d*$/.test(tag.value)
           if (tag.type === 'length') return Object.hasOwn(lengthNames, tag.value)
@@ -31,7 +32,7 @@ const tagList = z
   .max(30)
   .optional()
   .describe(
-    'Plain tag names or typed tags. Source matches subscription labels, publisher uses the source ID as a string, locale accepts en or en-GB, length is long, short or unknown.',
+    'Plain tag names or typed tags. Source matches subscription labels, publisher uses the source ID as a string, language matches the source language across regions (en), locale accepts en or en-GB, length is long, short or unknown.',
   )
 export const exploreOptions = z.strictObject({
   locale: localeFilter.optional(),

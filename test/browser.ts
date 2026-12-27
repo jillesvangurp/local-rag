@@ -565,6 +565,17 @@ try {
     const tagSearch = page.getByLabel('Filter by tag')
     const options = page.locator('.filter-body')
     await options.getByText('🇬🇧 en-GB', { exact: false }).waitFor()
+    const languages = options.getByRole('group', { name: 'Languages', exact: true })
+    await languages.getByText('English 63').click()
+    assert.equal(await languageFilter.inputValue(), 'en')
+    await page.locator('.facets [data-tag=language]').getByLabel('Exclude English').click()
+    await page.getByText('0 stories', { exact: true }).waitFor()
+    await languageFilter.selectOption('en-GB')
+    await page.getByText('63 stories', { exact: true }).waitFor()
+    await rows.first().locator('[data-tag=language]').click()
+    assert.equal(await languageFilter.inputValue(), 'en')
+    await page.getByLabel('Clear filter English').click()
+    await languages.getByText('English 63').waitFor()
     await options
       .getByText(/Short form/)
       .first()
@@ -581,7 +592,12 @@ try {
       })),
     )
     const names = cloudItems.map((t) => t.text)
-    assert.ok(names.includes('en-GB') && names.includes('Sample') && names.includes('transport'))
+    assert.ok(
+      names.includes('English') &&
+        names.includes('en-GB') &&
+        names.includes('Sample') &&
+        names.includes('transport'),
+    )
     assert.deepEqual(
       names,
       [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })),
@@ -719,11 +735,16 @@ try {
       const colors = await tagColors()
       assert.equal(
         new Set(
-          [colors.keyword, colors.locale, colors.length, colors.source, colors.publisher].filter(
-            Boolean,
-          ),
+          [
+            colors.keyword,
+            colors.language,
+            colors.locale,
+            colors.length,
+            colors.source,
+            colors.publisher,
+          ].filter(Boolean),
         ).size,
-        5,
+        6,
       )
     }
     await cloud.getByRole('button', { name: 'Exclude science' }).click()
@@ -1235,6 +1256,15 @@ try {
     const explorerCard = page.locator('.classic-mode .explorer')
     await explorerCard.getByText('65 stories', { exact: true }).waitFor()
     await savedQuery.waitFor()
+    await explorerCard.locator('.filter-toggle').click()
+    await explorerCard
+      .getByRole('group', { name: 'Languages', exact: true })
+      .getByText('English 65')
+      .click()
+    await explorerCard.getByLabel('Exclude 🇬🇧 en-GB').click()
+    await explorerCard.getByText('2 stories', { exact: true }).waitFor()
+    await explorerCard.getByText('Clear tags').click()
+    await explorerCard.locator('.filter-toggle').click()
     await explorerCard.getByLabel('Source language or locale').selectOption('en-US')
     await explorerCard.getByText('2 stories', { exact: true }).waitFor()
     assert.equal(await headlines.count(), 2)

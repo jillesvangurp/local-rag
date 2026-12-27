@@ -1,5 +1,12 @@
 import { localeLabel } from './locale.ts'
-import { tagTypes, lengthNames, type Tag, type TagType } from '../server/tag-types.ts'
+import {
+  tagTypes,
+  lengthNames,
+  sourceLanguage,
+  type Tag,
+  type TagType,
+  type TypedTag,
+} from '../server/tag-types.ts'
 import { useEffect, useState } from 'react'
 import { Cloud, List, Moon, Sun, Monitor, Tags, Plus, Minus, X, SlidersHorizontal } from 'lucide-react'
 import Markdown from 'react-markdown'
@@ -19,7 +26,7 @@ export function LocaleFilter({
 }) {
   const locales = new Set(sources.map((source) => source.locale))
   if (value?.includes('-')) locales.add(value)
-  const languages = new Set([...locales].map((tag) => tag.split('-')[0]))
+  const languages = new Set([...locales].map(sourceLanguage))
   if (value && !value.includes('-')) languages.add(value)
   return (
     <select
@@ -108,11 +115,21 @@ export const typeLabels = {
   keyword: 'Keywords',
   source: 'Source tags',
   publisher: 'Publishers',
+  language: 'Languages',
   locale: 'Locales',
   length: 'Length',
 }
-const tagType = (tag: Tag) => (typeof tag === 'string' ? 'keyword' : tag.type)
-const tagKey = (tag: Tag) => (typeof tag === 'string' ? '#' + tag : tag.type + ':' + tag.value)
+// The source dropdown and older saved queries use one field for either level.
+export function localeSelection(value: string): TypedTag {
+  return { type: value.includes('-') ? 'locale' : 'language', value }
+}
+export const tagType = (tag: Tag) =>
+  typeof tag === 'string'
+    ? 'keyword'
+    : tag.type === 'locale'
+      ? localeSelection(tag.value).type
+      : tag.type
+const tagKey = (tag: Tag) => (typeof tag === 'string' ? '#' + tag : tagType(tag) + ':' + tag.value)
 export function tagLabel(tag: Tag, sources: Library['sources'] = []) {
   if (typeof tag === 'string') return '#' + tag
   switch (tag.type) {
@@ -122,6 +139,7 @@ export function tagLabel(tag: Tag, sources: Library['sources'] = []) {
       return '@' + tag.value
     case 'publisher':
       return sources.find((s) => String(s.id) === tag.value)?.name || 'Source ' + tag.value
+    case 'language':
     case 'locale':
       return tag.value.includes('-') ? localeLabel(tag.value) : languageNames.of(tag.value) || tag.value
     case 'length':
@@ -134,9 +152,20 @@ export function changeTag(filter: Filter, tag: Tag, mode: 'include' | 'exclude' 
   const tags = (filter.tags || []).filter(different)
   const excludeTags = (filter.excludeTags || []).filter(different)
   const next = { ...filter, tags, excludeTags }
-  if (typeof tag !== 'string' && tag.type === 'locale') {
-    if (mode === 'include') next.locale = tag.value
-    else if (filter.locale === tag.value) next.locale = undefined
+  if (typeof tag !== 'string' && (tag.type === 'locale' || tag.type === 'language')) {
+    if (mode === 'include') {
+      next.locale = tag.value
+      // An explicit region re-enables its language. A language can still exclude one region.
+      next.excludeTags = excludeTags.filter(
+        (t) =>
+          typeof t === 'string' || tagType(t) !== 'language' || t.value !== sourceLanguage(tag.value),
+      )
+    } else if (
+      filter.locale === tag.value ||
+      (mode === 'exclude' && filter.locale && sourceLanguage(filter.locale) === tag.value)
+    ) {
+      next.locale = undefined
+    }
   } else if (mode === 'include') tags.push(tag)
   if (mode === 'exclude') excludeTags.push(tag)
   return next
@@ -171,7 +200,7 @@ export function TagFilter({
   const [level, setLevel] = useState(filter.minPriority || 1)
   useEffect(() => setLevel(filter.minPriority || 1), [filter.minPriority])
   const active: Tag[] = [...(filter.tags || []), ...(filter.excludeTags || [])]
-  if (filter.locale) active.push({ type: 'locale', value: filter.locale })
+  if (filter.locale) active.push(localeSelection(filter.locale))
   const selected = new Set(active.map(tagKey))
   const negative = /^[-−!]/.test(query.trim())
   const raw = query.trim().replace(/^[-−!]?\s*/, '')
@@ -185,7 +214,9 @@ export function TagFilter({
     (t) =>
       (!prefix || prefix === t.type) &&
       !selected.has(tagKey(t)) &&
-      (!term || tagLabel(t, sources).toLowerCase().includes(term)),
+      (!term ||
+        tagLabel(t, sources).toLowerCase().includes(term) ||
+        (t.type === 'language' && t.value === term)),
   )
   const hints = matches
     .filter((t) => t.type === 'keyword' || t.type === 'source')
@@ -374,7 +405,10 @@ export function TagFilter({
               {matches
                 .map((t) => ({
                   tag: t,
-                  name: t.type === 'publisher' || t.type === 'length' ? tagLabel(t, sources) : t.value,
+                  name:
+                    t.type === 'publisher' || t.type === 'length' || t.type === 'language'
+                      ? tagLabel(t, sources)
+                      : t.value,
                 }))
                 .sort((a, b) => alphabetical.compare(a.name, b.name))
                 .map(({ tag }) => option(tag))}

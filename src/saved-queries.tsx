@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { PenLine, Tags } from 'lucide-react'
 import type { Library } from './client.ts'
-import { tagLabel } from './controls.tsx'
+import { localeSelection, tagLabel, tagType } from './controls.tsx'
 
 type SavedQuery = Library['savedQueries'][number]
 export type Query = SavedQuery['state']
@@ -71,7 +71,7 @@ export function QueryForm({
   if (!state) return null
   const { filter } = state
   const included = [...(filter.tags ?? [])]
-  if (filter.locale) included.push({ type: 'locale', value: filter.locale })
+  if (filter.locale) included.push(localeSelection(filter.locale))
   return (
     <form
       onSubmit={(e) => {
@@ -94,7 +94,7 @@ export function QueryForm({
             <span
               key={i}
               className={'token chosen' + (excluded ? ' negative' : '')}
-              data-tag={typeof tag === 'string' ? 'keyword' : tag.type}
+              data-tag={tagType(tag)}
             >
               <span>
                 {excluded ? '− ' : '+ '}

@@ -1,5 +1,5 @@
 import type { ReaderFilter, ReaderScope } from './reader.ts'
-import { tagName, type Tag, type TagGroups } from './tag-types.ts'
+import { sourceLanguage, tagName, type Tag, type TagGroups } from './tag-types.ts'
 import { charactersPerMinute, countTags, lengthTag, tagMatcher } from './tags.ts'
 import { localeTag, matchesLocale } from './locale.ts'
 import { distinctArticles } from './story-identity.ts'
@@ -295,6 +295,7 @@ function library() {
         keyword: s.keywords,
         source: s.sourceTags,
         publisher: [String(s.source)],
+        language: [sourceLanguage(s.publisher.locale)],
         locale: [s.publisher.locale],
         length: [lengthTag(s.type, s.size, !!s.fullText || !!s.feed_summary, m?.duration || 0)],
       },

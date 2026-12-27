@@ -73,6 +73,10 @@ export function tagMatcher(input: Tag) {
     const name = normalize(input)
     return (tags: TagGroups) => tags.keyword.includes(name) || tags.source.includes(name)
   }
+  if (input.type === 'language') {
+    const language = localeTag(input.value)
+    return (tags: TagGroups) => !!language && tags.language.includes(language)
+  }
   if (input.type === 'locale') {
     const tag = localeTag(input.value)
     return (tags: TagGroups) => !!tag && matchesLocale(tags.locale[0], tag)

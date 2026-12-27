@@ -25,14 +25,12 @@ export const sourceLocale = z.string().refine((value) => {
   const tag = localeTag(value)
   return tag && new Intl.Locale(tag).region
 }, 'Enter a language and region, e.g. en-GB, de-DE or nl-NL.')
+export const languageFilter = z
+  .string()
+  .regex(/^[a-z]{2,3}$/i)
+  .refine((value) => !!localeTag(value))
 export const localeFilter = z
-  .union([
-    sourceLocale,
-    z
-      .string()
-      .regex(/^[a-z]{2,3}$/i)
-      .refine((value) => !!localeTag(value)),
-  ])
+  .union([sourceLocale, languageFilter])
   .describe('Source language (en) or exact source locale (en-GB).')
 
 export function matchesLocale(locale: string, filter?: string) {
