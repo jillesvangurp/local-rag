@@ -270,3 +270,183 @@ test('scheduled sync retries after a minute offline and clears the failure on re
   assert.equal(source(51)!.error, '')
   assert.equal(source(51)!.succeeded, now)
 })
+
+test('a long outage cannot turn timeouts or DNS errors into day-long waits', async (t) => {
+  const { scheduledRefresh, syncStatus } = await import('../server/refresh.ts')
+  run('update sources set active=0')
+  let now = Date.now()
+  const lastGood = now - 600000
+  t.mock.method(Date, 'now', () => now)
+  run(
+    "insert into sources(id,kind,name,url,selector,succeeded,interval_minutes) values(52,'RSS','Feed','https://1.0.0.3/rss','',?,10)",
+    lastGood,
+  )
+  const errors = [
+    Object.assign(Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }),
+    Object.assign(Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' }),
+    Object.assign(Error('TLS disconnected'), { code: 'ECONNRESET' }),
+    Object.assign(Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+  ]
+  let attempts = 0
+  let online = false
+  t.mock.method(https, 'get', (_url: URL, _opts: unknown, cb: (response: Readable) => void) => {
+    const req = new EventEmitter()
+    queueMicrotask(() => {
+      if (!online) req.emit('error', errors[attempts++ % errors.length])
+      else cb(Object.assign(Readable.from([]), { statusCode: 304, headers: {} }))
+    })
+    return req
+  })
+  for (let i = 0; i < 12; i++) {
+    await scheduledRefresh()
+    assert.equal(source(52)!.due, now + Math.min(5, 2 ** i) * 60000)
+    assert.equal(syncStatus().lastCheck, now)
+    assert.equal(syncStatus().lastSuccess, lastGood)
+    assert.equal(syncStatus().failedCount, 1)
+    now = source(52)!.due
+  }
+  assert.equal(attempts, 12)
+  online = true
+  await scheduledRefresh()
+  assert.equal(syncStatus().lastSuccess, now)
+  assert.equal(syncStatus().failedCount, 0)
+  assert.equal(source(52)!.network_failure, 0)
+  assert.equal(source(52)!.due, now + 600000)
+})
+
+test('an outage does not compound a publisher cooldown or bypass Retry-After', async (t) => {
+  run('update sources set active=0')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  run(
+    "insert into sources(id,kind,name,url,selector,failures,network_failure) values(53,'RSS','Feed','https://1.0.0.4/rss','',9,1)",
+  )
+  let requests = 0
+  t.mock.method(https, 'get', (_url: URL, _opts: unknown, cb: (response: Readable) => void) => {
+    const req = new EventEmitter()
+    queueMicrotask(() => {
+      if (++requests === 1)
+        cb(Object.assign(Readable.from([]), { statusCode: 503, headers: { 'retry-after': '1800' } }))
+      else req.emit('error', Object.assign(Error('No network'), { code: 'ENETDOWN' }))
+    })
+    return req
+  })
+  await refresh(53, true)
+  assert.equal(source(53)!.failures, 1)
+  assert.equal(source(53)!.due, now + 1800000)
+  assert.equal((await refresh(53, true)).deferred, 1)
+  now += 1800000
+  await refresh(53)
+  assert.equal(source(53)!.failures, 1)
+  assert.equal(source(53)!.due, now + 60000)
+})
+
+test('hotspot outage pauses the queue, rotates probes and resumes on the first success', async (t) => {
+  const { scheduledRefresh, syncStatus } = await import('../server/refresh.ts')
+  run('update sources set active=0')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (let id = 60; id < 69; id++) {
+    run(
+      "insert into sources(id,kind,name,url,selector,succeeded,checked) values(?,'RSS',?,?,'',?,?)",
+      id,
+      'Feed ' + id,
+      'https://8.8.4.' + id + '/rss',
+      now - 600000,
+      now - 600000,
+    )
+  }
+  const pause = now + 3600000
+  run("update sources set due=?,retry_after=?,error='HTTP 429' where id=68", pause, pause)
+  run('update sources set due=? where id=67', pause)
+  const requests: string[] = []
+  let online = false
+  t.mock.method(https, 'get', (url: URL, _opts: unknown, cb: (r: Readable) => void) => {
+    requests.push(url.hostname)
+    const req = new EventEmitter()
+    queueMicrotask(() => {
+      if (online) cb(Object.assign(Readable.from([]), { statusCode: 304, headers: {} }))
+      else req.emit('error', Object.assign(Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }))
+    })
+    return req
+  })
+  await scheduledRefresh()
+  assert.equal(requests.length, 3)
+  assert.equal(syncStatus().offline, true)
+  assert.equal(refreshStatus().phase, 'Waiting for network')
+  for (let n = 0; n < 12; n++) {
+    now += 30000
+    await scheduledRefresh()
+    assert.equal(requests.length, 4 + n)
+    assert.equal(syncStatus().failedCount, 4)
+  }
+  assert.equal(new Set(requests.slice(-3)).size, 3)
+  online = true
+  now += 30000
+  await scheduledRefresh()
+  assert.equal(syncStatus().offline, false)
+  assert.equal(refreshStatus().checked, 7)
+  assert.equal(syncStatus().failedCount, 1)
+  for (let id = 60; id < 67; id++) assert.equal(source(id)!.succeeded, now)
+  assert.equal(source(67)!.due, pause)
+  assert.equal(source(68)!.due, pause)
+})
+
+test('one broken host stays local and three broken hosts cannot strand a healthy feed', async (t) => {
+  const { scheduledRefresh, syncStatus } = await import('../server/refresh.ts')
+  run('update sources set active=0')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (let id = 70; id < 73; id++)
+    run(
+      "insert into sources(id,kind,name,url,selector,checked,network_failure,failures,error) values(?,'RSS','Broken',?,'',?,1,1,'DNS failure')",
+      id,
+      'https://8.8.4.70/' + id,
+      now,
+    )
+  assert.equal(syncStatus().offline, false)
+  run("update sources set url='https://8.8.4.'||id||'/feed' where id between 70 and 72")
+  run(
+    "insert into sources(id,kind,name,url,selector) values(73,'RSS','Healthy','https://8.8.4.73/feed','')",
+  )
+  assert.equal(syncStatus().offline, true)
+  t.mock.method(https, 'get', (url: URL, _opts: unknown, cb: (r: Readable) => void) => {
+    const req = new EventEmitter()
+    queueMicrotask(() => {
+      now += 10
+      if (url.hostname === '8.8.4.73')
+        cb(Object.assign(Readable.from([]), { statusCode: 304, headers: {} }))
+      else req.emit('error', Object.assign(Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }))
+    })
+    return req
+  })
+  for (let n = 0; n < 4 && syncStatus().offline; n++) {
+    now += 30000
+    await scheduledRefresh()
+  }
+  assert.ok(source(73)!.succeeded > 0)
+  assert.equal(syncStatus().offline, false)
+  assert.equal(syncStatus().failedCount, 3)
+})
+
+test('a network failure defers the same host queue without recording more failures', async (t) => {
+  run('update sources set active=0')
+  for (const id of [80, 81])
+    run(
+      "insert into sources(id,kind,name,url,selector) values(?,'RSS','Feed',?,'')",
+      id,
+      'https://8.8.4.80/' + id,
+    )
+  let calls = 0
+  t.mock.method(https, 'get', () => {
+    const req = new EventEmitter()
+    calls++
+    queueMicrotask(() => req.emit('error', Object.assign(Error('Timeout'), { code: 'ETIMEDOUT' })))
+    return req
+  })
+  const result = await refresh()
+  assert.equal(calls, 1)
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.deferred, 1)
+  assert.equal(source(80)!.failures + source(81)!.failures, 1)
+})

@@ -1,5 +1,5 @@
 import { health, indexPending, work } from './ai.ts'
-import { refresh, one } from './db.ts'
+import { networkOffline, refresh, one } from './db.ts'
 import { syncHistory } from './history.ts'
 
 type Mode = 'scheduled' | 'due' | 'all'
@@ -26,8 +26,15 @@ export const refreshStatus = () => status
 // Only count inserts newer than the visible list. Pruning old stories must not
 // hide an arrival, and polling should never have to rebuild the ranked library.
 export function syncStatus(since?: number) {
-  const schedule = one<{ lastCheck: number; dueCount: number; nextCheck: number }>(
-    `select coalesce(max(checked),0) lastCheck, count(*) filter(where due<=?) dueCount,
+  const schedule = one<{
+    lastCheck: number
+    lastSuccess: number
+    failedCount: number
+    dueCount: number
+    nextCheck: number
+  }>(
+    `select coalesce(max(checked),0) lastCheck, coalesce(max(succeeded),0) lastSuccess,
+     count(*) filter(where error<>'') failedCount, count(*) filter(where due<=?) dueCount,
      coalesce(min(due),0) nextCheck from sources where active=1 and kind<>'Clip'`,
     Date.now(),
   )!
@@ -38,14 +45,15 @@ export function syncStatus(since?: number) {
           'select count(*) n from readable r join sources s on s.id=r.source where r.id>? and s.active=1',
           since,
         )!.n
-  return { ...status, ...schedule, arrivals, since }
+  return { ...status, ...schedule, offline: networkOffline(), arrivals, since }
 }
 export type SyncStatus = ReturnType<typeof syncStatus>
 
 export async function scheduledRefresh() {
   if (
     status.running ||
-    !one("select 1 from sources where active=1 and kind<>'Clip' and due<=? limit 1", Date.now())
+    (!one("select 1 from sources where active=1 and kind<>'Clip' and due<=? limit 1", Date.now()) &&
+      !networkOffline())
   )
     return
   startRefresh('scheduled')
@@ -80,6 +88,10 @@ async function runRefresh(job: RefreshStatus) {
       job.mode,
     )
     job.errors = result.errors
+    if (networkOffline()) {
+      job.phase = 'Waiting for network'
+      return
+    }
     if (job.mode !== 'all') {
       job.phase = job.total ? 'Sync complete' : 'No sources due'
       if (job.mode === 'due' && job.total && !process.env.READER_NO_WORKERS) void work()

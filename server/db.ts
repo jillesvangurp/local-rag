@@ -94,6 +94,17 @@ for (const [table, fields] of Object.entries({
     if (!cols.some((c) => c.name === f.split(' ')[0]))
       db.exec('alter table ' + table + ' add column ' + f)
 }
+if (!db.prepare("select 1 from pragma_table_info('sources') where name='network_failure'").get()) {
+  // Release existing network retries from the old day-long backoff on upgrade.
+  db.exec('alter table sources add column network_failure INTEGER NOT NULL DEFAULT 0')
+  db.prepare(
+    `update sources set network_failure=checked, due=max(retry_after,min(due,checked+300000))
+     where error like 'AbortError:%' or error like 'Error: getaddrinfo %'
+       or error like 'Error: connect ENET%' or error like 'Error: connect EHOST%'
+       or error like 'Error: connect ETIMEDOUT%' or error like 'Error: read ECONNRESET%'
+       or error like 'Error: Client network socket disconnected%'`,
+  ).run()
+}
 db.exec("update sources set succeeded=checked where succeeded=0 and checked>0 and error=''")
 // Hide previously imported Shorts without deleting read state or bookmarks.
 db.function('youtube_short', { deterministic: true }, (url, title, excerpt) =>
@@ -133,6 +144,7 @@ export type Source = {
   modified: string
   checked: number
   retry_after: number
+  network_failure: number // Start of the last failed network check, or zero.
   succeeded: number
   interval_minutes: number
   due: number
@@ -370,7 +382,7 @@ async function store(id: number, f: FeedResult) {
   const added = ingest(id, f.entries, !!f.via)
   if (f.kind === 'Bluesky') await loadPostAttachments(id, f.url, f.entries)
   run(
-    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=max(retry_after,?),failures=0,error=?,via=? where id=?',
+    'update sources set volume=?,etag=?,modified=?,checked=?,succeeded=?,due=max(retry_after,?),failures=0,network_failure=0,error=?,via=? where id=?',
     volume,
     previous?.etag ?? f.etag,
     previous?.modified ?? f.modified,
@@ -494,14 +506,34 @@ export async function fillPublicationDates(fetchDate = fetchPublication) {
   }
 }
 
-function connectivityError(error: unknown) {
-  const code = (error as NodeJS.ErrnoException | null)?.code
-  return ['ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH', 'EAI_AGAIN', 'ENOTFOUND'].includes(code ?? '')
+const networkCodes = new Set([
+  'ENETDOWN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EPIPE',
+  'ABORT_ERR',
+])
+function connectivityError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  // downloadOnce uses AbortSignal.timeout, which Node reports as AbortError.
+  return (
+    error.name === 'AbortError' ||
+    error.name === 'TimeoutError' ||
+    networkCodes.has((error as NodeJS.ErrnoException).code ?? '') ||
+    connectivityError(error.cause)
+  )
 }
 
 // A null result means we reused a recent check or respected a server pause.
-async function update(s: Source) {
+async function update(s: Source, probe: boolean, started: number, failedHosts: Set<string>) {
   if (availableAt(s) > Date.now()) return null
+  const host = URL.parse(s.url)?.hostname ?? s.url
   try {
     const headers: Record<string, string> = {}
     if (s.etag) headers['If-None-Match'] = s.etag
@@ -509,12 +541,14 @@ async function update(s: Source) {
     const f = await fetchFeed(s.url, s.selector, headers, false, {
       mastodon: s.kind === 'Mastodon',
       pause: pauseInstance,
+      // The hotspot may disappear while requests wait in the per-host queue.
+      defer: () => failedHosts.has(host) || (failedHosts.size >= 3 && networkOffline()),
     })
     if (f) return await store(s.id, f)
     if (s.kind === 'Bluesky') await loadPostAttachments(s.id, s.url, [])
     const now = Date.now()
     run(
-      "update sources set checked=?,succeeded=?,due=max(retry_after,?),failures=0,error='',via='' where id=?",
+      "update sources set checked=?,succeeded=?,due=max(retry_after,?),failures=0,network_failure=0,error='',via='' where id=?",
       now,
       now,
       now + checkInterval(source(s.id)!),
@@ -522,67 +556,126 @@ async function update(s: Source) {
     )
   } catch (error) {
     if (error instanceof DeferredRequest) return null
-    // Retry quickly after a Wi-Fi interruption, still backing off for persistent failures.
-    const base = connectivityError(error) ? 60000 : 900000
+    // A publisher error after an outage starts its own backoff, and vice versa.
+    const network = connectivityError(error)
+    if (probe && network) return null
+    if (network) failedHosts.add(host)
+    const previous = network === !!s.network_failure ? s.failures : 0
+    const delay = network ? Math.min(5, 2 ** previous) * 60000 : Math.min(day, 900000 * 2 ** previous)
     const now = Date.now()
     run(
-      'update sources set checked=?,due=max(retry_after,?),error=?,failures=failures+1 where id=?',
+      'update sources set checked=?,due=max(retry_after,?),error=?,network_failure=?,failures=? where id=?',
       now,
-      now + Math.min(day, base * 2 ** s.failures),
+      now + delay,
       String(error).slice(0, 200),
+      network ? started : 0,
+      previous + 1,
       s.id,
     )
   }
   return 0
 }
+
+// Compare the start of the batch to the last success. Three slow failures
+// finishing after a healthy response in the same batch don't prove an outage.
+export function networkOffline() {
+  const failed = all<{ url: string }>(
+    `select url from sources where active=1 and kind<>'Clip'
+     and network_failure > (select coalesce(max(succeeded),0) from sources where active=1 and kind<>'Clip')`,
+  )
+  return new Set(failed.map((s) => new URL(s.url).hostname)).size >= 3
+}
+
+// Rotate by host, including other due subscriptions. A few permanently broken
+// feeds must not keep the rest of the library offline.
+let lastProbe = ''
+function connectionProbe(force: boolean) {
+  const hosts = new Map<string, Source>()
+  const now = Date.now()
+  for (const s of sources()) {
+    if (s.kind === 'Clip' || availableAt(s) > now || (!force && !s.network_failure && s.due > now))
+      continue
+    const host = new URL(s.url).hostname
+    if (!hosts.has(host)) hosts.set(host, s)
+  }
+  const names = [...hosts.keys()].sort()
+  lastProbe = names.find((name) => name > lastProbe) ?? names[0] ?? ''
+  return hosts.get(lastProbe)
+}
+
 export async function refresh(
   id?: number,
   force = false,
   report?: (checked: number, total: number, added: number, deferred: number) => void,
   trigger = id ? 'single' : force ? 'all' : 'scheduled',
 ) {
-  const pending = sources().filter(
-    (s) => s.kind !== 'Clip' && (!id || id === s.id) && (force || s.due <= Date.now()),
-  )
-  const attempted = new Set(pending.map((s) => s.id))
-  const total = pending.length
+  const started = Date.now()
+  const offline = networkOffline()
+  const queue = () =>
+    sources().filter((s) => s.kind !== 'Clip' && (!id || id === s.id) && (force || s.due <= Date.now()))
+  let pending = queue()
+  const attempted = new Set<number>()
+  const failedHosts = new Set<string>()
+  let total = pending.length
   const deferred = new Set<number>()
   let checked = 0
   let added = 0
+  async function check(s: Source, probe = false) {
+    attempted.add(s.id)
+    const key = s.id
+    if (!jobs.has(key))
+      jobs.set(
+        key,
+        update(s, probe, started, failedHosts)
+          .then((count) => {
+            const latest = source(key)
+            const outcome =
+              count === null
+                ? 'deferred'
+                : latest?.error
+                  ? 'failed'
+                  : latest?.via || (count ? 'added' : 'unchanged')
+            run('insert into sync_log values(?,?,?,?,?)', key, Date.now(), trigger, outcome, count ?? 0)
+            return count
+          })
+          .finally(() => jobs.delete(key)),
+      )
+    const count = await jobs.get(key)!
+    if (count === null) deferred.add(key)
+    else added += count
+    report?.(++checked, total, added, deferred.size)
+  }
+
+  // During an outage check one feed per tick without recording another
+  // source failure if the connection is still down.
+  if (offline && !id) {
+    const probe = connectionProbe(force)
+    pending = probe ? [probe] : []
+    total = pending.length
+  }
   report?.(checked, total, added, 0)
-  await Promise.all(
-    pending.map(async (s) => {
-      const key = s.id
-      if (!jobs.has(key))
-        jobs.set(
-          key,
-          update(s)
-            .then((count) => {
-              const latest = source(key)
-              const outcome =
-                count === null
-                  ? 'deferred'
-                  : latest?.error
-                    ? 'failed'
-                    : latest?.via || (count ? 'added' : 'unchanged')
-              run(
-                'insert into sync_log values(?,?,?,?,?)',
-                key,
-                Date.now(),
-                trigger,
-                outcome,
-                count ?? 0,
-              )
-              return count
-            })
-            .finally(() => jobs.delete(key)),
-        )
-      const count = await jobs.get(key)!
-      if (count === null) deferred.add(key)
-      else added += count
-      report?.(++checked, total, added, deferred.size)
-    }),
-  )
+  if (offline) {
+    if (pending.length) await check(pending[0], true)
+    if (!networkOffline()) {
+      run(
+        `update sources set due=max(retry_after,?) where active=1 and kind<>'Clip' and network_failure>0`,
+        Date.now(),
+      )
+      pending = queue()
+      total = checked + pending.filter((s) => !attempted.has(s.id)).length
+    }
+  } else if (pending.length > 3) {
+    // Check distinct hosts first so a disconnected hotspot doesn't turn the
+    // entire subscription list into failed requests.
+    const probes = new Map<string, Source>()
+    for (const s of pending) {
+      if (availableAt(s) <= Date.now()) probes.set(URL.parse(s.url)?.hostname ?? s.url, s)
+      if (probes.size === 3) break
+    }
+    if (probes.size === 3) await Promise.all([...probes.values()].map((s) => check(s)))
+  }
+  if (networkOffline()) report?.(checked, checked, added, deferred.size)
+  else await Promise.all(pending.filter((s) => !attempted.has(s.id)).map((s) => check(s)))
   return {
     added,
     ...(deferred.size ? { deferred: deferred.size } : {}),

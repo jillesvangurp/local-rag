@@ -132,12 +132,19 @@ export function SyncControls({
   const version = useRef(0)
   const running = !!job?.running
   const arrivals = job?.since === since ? job?.arrivals || 0 : 0
-  const last = job?.lastCheck || 0
-  const issues = job && (job.errors.length > 0 || job.warnings.length > 0)
-  const label = problem ? 'Offline' : last ? 'Last sync ' + age(last).toLowerCase() : 'No sync yet'
-  async function check(mode?: 'due' | 'all') {
+  const last = job?.lastSuccess || 0
+  const issues = job && (job.failedCount > 0 || job.errors.length > 0 || job.warnings.length > 0)
+  const label = problem
+    ? 'Server offline'
+    : job?.offline
+      ? 'Waiting for network'
+      : last
+        ? 'Last sync ' + age(last).toLowerCase()
+        : 'No sync yet'
+  async function check(mode?: 'due' | 'all' | 'reconnect') {
+    const manual = mode === 'due' || mode === 'all'
     const seq = ++version.current
-    if (mode) {
+    if (manual) {
       start(true)
       show(true)
       setProblem('')
@@ -153,16 +160,19 @@ export function SyncControls({
       onRunning(next.running)
       // Background sync never interrupts the reading position or opens a panel.
       if (next.running && next.mode !== 'scheduled' && next.started !== job?.started) show(true)
-      if (!next.running && next.mode === 'all' && (mode || job?.running)) reload(false)
+      if (!next.running && next.mode === 'all' && (manual || job?.running)) reload(false)
     } catch {
       if (seq === version.current)
-        setProblem(mode ? 'Could not start sync. Try again.' : 'Could not reach Local Rag. Retrying…')
+        setProblem(manual ? 'Could not start sync. Try again.' : 'Could not reach Local Rag. Retrying…')
     } finally {
-      if (mode) start(false)
+      if (manual) start(false)
     }
   }
   const poll = useEffectEvent(() => {
     if (!starting && document.visibilityState === 'visible') void check()
+  })
+  const reconnect = useEffectEvent(() => {
+    if (!starting) void check('reconnect')
   })
   useEffect(() => {
     if (since !== undefined) poll()
@@ -173,9 +183,11 @@ export function SyncControls({
   useEffect(() => {
     const timer = setInterval(poll, running ? 1000 : 10000)
     document.addEventListener('visibilitychange', poll)
+    window.addEventListener('online', reconnect)
     return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', poll)
+      window.removeEventListener('online', reconnect)
     }
   }, [running])
   useEffect(() => {
@@ -265,7 +277,12 @@ export function SyncControls({
               {running && (
                 <progress aria-label="Sources processed" max={job.total || 1} value={job.checked} />
               )}
-              {!!last && <p>Last sync · {stamp.format(last)}</p>}
+              {!!last && <p>Last successful check · {stamp.format(last)}</p>}
+              {job.failedCount > 0 && (
+                <p className="error">
+                  {job.failedCount} {job.failedCount === 1 ? 'source' : 'sources'} waiting to retry
+                </p>
+              )}
               {!!job.total && (
                 <p>
                   {job.checked} of {job.total} sources · {added(job.added)}
@@ -287,7 +304,10 @@ export function SyncControls({
                   {w}
                 </p>
               ))}
-              {!running && (
+              {!running && job.offline && (
+                <p>Checking the connection every 30 seconds. Sync will resume automatically.</p>
+              )}
+              {!running && !job.offline && (
                 <p>
                   {job.dueCount
                     ? job.dueCount + ' due now'

@@ -12,7 +12,7 @@ import { learningStatus, changeLearning, learn, explain, correct, examples } fro
 import { modelSettings } from './models.ts'
 import { work, locateNewsrooms, modelsIdle } from './ai.ts'
 import { scheduledRefresh, startRefresh, refreshStatus, syncStatus } from './refresh.ts'
-import { fillPublicationDates, prune, story, source, all, run, one } from './db.ts'
+import { fillPublicationDates, networkOffline, prune, story, source, all, run, one } from './db.ts'
 import { historySettings, syncHistory } from './history.ts'
 import { download } from './net.ts'
 import { fileURLToPath } from 'node:url'
@@ -89,9 +89,12 @@ app.all('/mcp', (_, res) => {
 const sinceStory = z.coerce.number().int().nonnegative().optional()
 app.post('/api/refresh', (req, res) => {
   const { mode, since } = z
-    .object({ mode: z.enum(['due', 'all']).default('all'), since: sinceStory })
+    .object({ mode: z.enum(['due', 'all', 'reconnect']).default('all'), since: sinceStory })
     .parse(req.body)
-  startRefresh(mode)
+  // A browser online event is a hint. Verify the connection with a real feed.
+  if (mode === 'reconnect') {
+    if (networkOffline()) startRefresh('scheduled')
+  } else startRefresh(mode)
   res.status(202).json(syncStatus(since))
 })
 app.get('/api/refresh', (req, res) => {
@@ -259,10 +262,11 @@ async function tick() {
   syncing = true
   try {
     await scheduledRefresh()
-    void fillPublicationDates().catch((e) => console.warn('Publication dates', e.message))
+    if (!networkOffline())
+      void fillPublicationDates().catch((e) => console.warn('Publication dates', e.message))
     void work()
     await prepareMorning().catch((e) => console.warn('Edition:', e.message))
-    await nextVideo().catch((e) => console.warn('Media:', e.message))
+    if (!networkOffline()) await nextVideo().catch((e) => console.warn('Media:', e.message))
   } catch (e) {
     console.error(String(e))
   } finally {

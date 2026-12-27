@@ -107,6 +107,10 @@ try {
     const due = await (await page.request.post(refreshUrl, { data: { mode: 'due' } })).json()
     assert.equal(due.mode, 'due')
     assert.equal(due.total, 0)
+    const reconnect = await (await page.request.post(refreshUrl, { data: { mode: 'reconnect' } })).json()
+    assert.equal(reconnect.started, due.started)
+    assert.equal(reconnect.offline, false)
+    let offline = false
     let arrivals = 0
     const modes: string[] = []
     await page.route('**/api/refresh*', (route) => {
@@ -123,6 +127,9 @@ try {
           arrivals,
           mode: modes.at(-1) || 'scheduled',
           lastCheck: Date.now(),
+          lastSuccess: Date.now() - 2 * 3600000,
+          failedCount: 2,
+          offline,
           nextCheck: Date.now() + 60000,
           running: started > 0 && !finished,
           started,
@@ -173,8 +180,18 @@ try {
     await localLoad
     assert.deepEqual(modes, ['all'])
     await page.getByRole('button', { name: 'Sync now' }).click()
+    await page.getByText('2 sources waiting to retry').waitFor()
+    assert.match(await page.getByRole('button', { name: 'Sync now' }).innerText(), /Last sync 2h/)
     await page.getByRole('button', { name: 'Dismiss refresh' }).click()
     assert.deepEqual(modes, ['all', 'due'])
+    offline = true
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await page.getByText(/Waiting for network/).waitFor()
+    offline = false
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await page.getByText(/Last sync 2h/).waitFor()
+    assert.equal(modes.at(-1), 'reconnect')
+    assert.equal(await page.getByRole('button', { name: 'Dismiss refresh' }).count(), 0)
     await page.route('**/api/tool/refresh', (route) => {
       assert.deepEqual(route.request().postDataJSON(), { id: 1 })
       return route.fulfill({ json: { added: 2, errors: [] } })

@@ -48,6 +48,7 @@ export type RequestPolicy = {
   audio?: boolean
   mastodon?: boolean
   pause?: (host: string, until: number) => void
+  defer?: () => boolean
 }
 
 export async function download(
@@ -61,6 +62,7 @@ export async function download(
   const u = new URL(url)
   const host = u.hostname.replace(/\.$/, '')
   const result = await pool.run(host, !!policy.mastodon, async () => {
+    if (policy.defer?.()) throw new DeferredRequest('Waiting for network')
     const page = await downloadOnce(url, u, headers, policy.audio)
     const until = cooldown(page)
     if (until) {
