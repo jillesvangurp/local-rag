@@ -76,7 +76,7 @@ test(
           assert.ok(!response.isError, text)
           return JSON.parse(text)
         }
-        for (const name of ['list_queries', 'run_query', 'save_query', 'remove_query']) {
+        for (const name of ['list_queries', 'run_query', 'brief_query', 'save_query', 'remove_query']) {
           const hints = list.tools.find((tool) => tool.name === name)?.annotations
           const write = name === 'save_query' || name === 'remove_query'
           assert.equal(hints?.readOnlyHint, !write)

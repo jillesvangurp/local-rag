@@ -332,3 +332,75 @@ test('Ask carries the open article through routing, direct answers, follow-ups a
     assert.match(currentStory.text, /Final sentence from the article/)
   }
 })
+
+test('saved query TL;DR ranks the complete first page and resolves only its original links', async (t) => {
+  const { briefQuery } = await import('../server/query-brief.ts')
+  const now = Date.now()
+  ingest(
+    1,
+    Array.from({ length: 64 }, (_, n) => ({
+      title: 'Local dispatch ' + n,
+      url: 'https://news.org/dispatch/' + n,
+      excerpt: 'A report from the region. '.repeat(30),
+      published: now - 10000 - n * 1000,
+      image: '',
+      media: '',
+    })),
+  )
+  run('update stories set seen=1 where id<=3')
+  run("update stories set body='Additional local evidence' where title='Local dispatch 29'")
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.ok(url.endsWith('/chat'))
+    const { messages } = JSON.parse(String(init.body))
+    const { name, reports } = JSON.parse(messages[1].content)
+    calls++
+    const count = name === 'Browse' ? 30 : 60
+    assert.deepEqual(
+      reports.map((r: { title: string }) => r.title),
+      Array.from({ length: count }, (_, n) => 'Local dispatch ' + n),
+    )
+    assert.ok(reports.every((r: { preview: string }) => r.preview.length > 0))
+    if (count === 30) assert.equal(reports[29].excerpt, 'Additional local evidence')
+    assert.match(messages[0].content, /descending importance/)
+    const reply = {
+      highlights: [
+        { report: count, heading: 'Lead', summary: 'The biggest change.', url: 'https://wrong.org' },
+        { report: count + 1, heading: 'Outside page', summary: 'Drop me.' },
+      ],
+      also: [
+        { report: count, point: 'Repeated.' },
+        { report: 1, point: 'Less important.' },
+      ],
+    }
+    return Response.json({ message: { content: JSON.stringify(reply) } })
+  })
+  for (const [mode, count] of [
+    ['browse', 30],
+    ['reader', 60],
+  ] as const) {
+    const state =
+      mode === 'browse'
+        ? { mode, filter: { view: 'all', hideRead: true } }
+        : { mode, scope: 1, filter: { hideRead: true } }
+    const { id } = (await execute('save_query', {
+      name: mode === 'browse' ? 'Browse' : 'Reader',
+      state,
+    })) as { id: number }
+    const result = await briefQuery(id)
+    assert.equal(result.count, count)
+    assert.equal(result.highlights.length, 1)
+    assert.equal(result.highlights[0].source.url, 'https://news.org/dispatch/' + (count - 1))
+    assert.deepEqual(
+      result.also.map((p) => p.source.title),
+      ['Local dispatch 0'],
+    )
+    assert.deepEqual(await execute('brief_query', { id }), result)
+    await execute('save_query', { id, name: mode, state: { ...state, filter: { locale: 'de-DE' } } })
+    assert.equal((await briefQuery(id)).count, 0)
+    await execute('remove_query', { id })
+    await assert.rejects(briefQuery(id), /no longer exists/)
+  }
+  assert.equal(calls, 2)
+  assert.equal(one<{ n: number }>('select count(*) n from stories where seen>0')!.n, 3)
+})

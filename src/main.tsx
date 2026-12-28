@@ -1,9 +1,16 @@
 import { savedPublication } from '../server/publication-range.ts'
 import type { Tag, TypedTag } from '../server/tag-types.ts'
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
-import { browseMode } from '../server/browse-mode.ts'
+import { browseMode, firstPage, hasStoryFilters } from '../server/browse-mode.ts'
 import { Rules, type OpenRules } from './rules.tsx'
-import { SavedQueries, QueryForm, queryKey, viewNames, type Query } from './saved-queries.tsx'
+import {
+  SavedQueries,
+  QueryBriefing,
+  QueryForm,
+  queryKey,
+  viewNames,
+  type Query,
+} from './saved-queries.tsx'
 import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
 import { DiscoverSources } from './discover.tsx'
@@ -187,38 +194,6 @@ function storyTags(s: Card, compact: boolean): TypedTag[] {
     result.push({ type: 'keyword', value: name })
   return result
 }
-function hasStoryFilters(filter: Filter) {
-  return !!(
-    filter.category ||
-    filter.publishedHours ||
-    filter.publicationRange ||
-    filter.since ||
-    filter.before ||
-    filter.minReadPriority ||
-    filter.readPriority ||
-    filter.tags?.length ||
-    filter.excludeTags?.length ||
-    filter.locale ||
-    filter.language ||
-    filter.minSeconds ||
-    filter.maxSeconds ||
-    filter.minScores ||
-    filter.maxScores ||
-    filter.resume ||
-    filter.annotated
-  )
-}
-async function firstPage(filter: Filter) {
-  const browse = (f: Filter) => tool<Page>('browse', { ...f, aggregate: f.view !== 'history' })
-  const page = await browse(filter)
-  if (page.stories.length || filter.view !== 'quiet') return page
-  // Leave the unfiltered inbox empty when the reader has caught up.
-  if (!hasStoryFilters(filter)) return page
-  const fallback: Filter = { ...filter, view: 'home', minPriority: 1 }
-  const broader = await browse(fallback)
-  return broader.stories.length ? { ...broader, fallback } : page
-}
-
 const streamKey = (place?: Place) =>
   place?.page === readerName ? JSON.stringify([place.scope, place.explore ?? {}]) : undefined
 function App() {
@@ -291,9 +266,20 @@ function App() {
   const activeQuery = currentKey
     ? lib?.savedQueries.find((q) => queryKey(q.state) === currentKey)
     : undefined
-  const editingQuery =
-    dialog === 'savedQuery' ? lib?.savedQueries.find((q) => q.id === Number(url)) : undefined
+  const dialogQuery =
+    dialog === 'savedQuery' || dialog === 'queryBrief'
+      ? lib?.savedQueries.find((q) => q.id === Number(url))
+      : undefined
   const saveQuery = () => popup('savedQuery')
+  const briefButton = activeQuery && (
+    <button
+      className="ai-trigger"
+      aria-label={'TL;DR for ' + activeQuery.name}
+      onClick={() => popup('queryBrief', String(activeQuery.id))}
+    >
+      <Sparkles /> TL;DR
+    </button>
+  )
   const title =
     place?.page ||
     activeQuery?.name ||
@@ -378,7 +364,7 @@ function App() {
     busy(true)
     setPaging('idle')
     const first = browseFilter
-      ? firstPage(browseFilter)
+      ? firstPage(browseFilter, (f) => tool<Page>('browse', { ...f, aggregate: f.view !== 'history' }))
       : tool<ReaderPage>('reader_stream', { scope: readerScope, filter: place?.explore })
     Promise.all([tool<Library>('library', { limit: 5000 }), first])
       .then(([l, p]) => {
@@ -803,6 +789,7 @@ function App() {
           if (query.filter.publicationRange || query.filter.publishedHours) update()
           if (query.mode === 'reader')
             visit({ page: readerName, scope: query.scope, explore: query.filter })
+          else if (query.filter.minPriority === undefined) navigate({ filter: query.filter })
           else go(query.filter)
         }}
       />
@@ -1240,6 +1227,7 @@ function App() {
       <>
         <div className="heading">
           <h1>{title}</h1>
+          {briefButton}
           {home && <time>{date}</time>}
           {filter.topic && (
             <button
@@ -1664,6 +1652,7 @@ function App() {
               />
               <ReaderList
                 key={readerKey}
+                briefButton={briefButton}
                 scope={readerScope}
                 sources={lib?.sources ?? []}
                 counts={page.counts}
@@ -1706,13 +1695,14 @@ function App() {
                 sources: 'Manage sources',
                 settings: 'Settings',
                 topic: 'Track a topic',
-                savedQuery: editingQuery ? 'Edit saved query' : 'Save query',
+                savedQuery: dialogQuery ? 'Edit saved query' : 'Save query',
+                queryBrief: 'TL;DR · ' + (dialogQuery?.name ?? 'Saved query'),
                 areas: 'Local news areas',
               } as Record<string, string>
             )[dialog]
           }
           close={() => popup('')}
-          wide={dialog === 'sources' || dialog === 'rules'}
+          wide={dialog === 'sources' || dialog === 'rules' || dialog === 'queryBrief'}
         >
           {dialog === 'keys' && (
             <div className="desk">
@@ -1772,9 +1762,10 @@ function App() {
               }}
             />
           )}
+          {dialog === 'queryBrief' && <QueryBriefing key={url} id={Number(url)} />}
           {dialog === 'savedQuery' && lib && (
             <QueryForm
-              saved={editingQuery}
+              saved={dialogQuery}
               current={currentQuery}
               sources={lib.sources}
               change={change}

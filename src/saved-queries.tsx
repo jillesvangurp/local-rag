@@ -1,7 +1,8 @@
-import { useState } from 'react'
-import { PenLine, Tags } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowUpRight, LoaderCircle, PenLine, Tags } from 'lucide-react'
 import { browseMode } from '../server/browse-mode.ts'
-import { newsSections, types, type Filter, type Library } from './client.ts'
+import type { QueryBrief } from '../server/query-brief.ts'
+import { newsSections, tool, types, type Filter, type Library } from './client.ts'
 import { localeSelection, tagLabel, tagType } from './controls.tsx'
 import { gradeNames } from './desk.tsx'
 import { publicationLabel, storyPriorityLabel } from './explorer.tsx'
@@ -114,6 +115,92 @@ export function SavedQueries({
         </div>
       ))}
     </>
+  )
+}
+
+function Original({ source }: Pick<QueryBrief['highlights'][number], 'source'>) {
+  return (
+    <a
+      className="brief-link"
+      href={source.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={source.title}
+      aria-label={source.name + ' · ' + source.title + ' (opens in a new tab)'}
+    >
+      {source.name} <ArrowUpRight aria-hidden="true" />
+    </a>
+  )
+}
+
+export function QueryBriefing({ id }: { id: number }) {
+  const [brief, setBrief] = useState<QueryBrief>()
+  const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    let active = true
+    tool<QueryBrief>('brief_query', { id })
+      .then((result) => {
+        if (active) setBrief(result)
+      })
+      .catch(() => {
+        if (active) setFailed(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [id, attempt])
+  if (failed)
+    return (
+      <>
+        <p role="alert">Couldn’t write this briefing. Check the local analysis model and try again.</p>
+        <button
+          className="outline"
+          onClick={() => {
+            setFailed(false)
+            retry(attempt + 1)
+          }}
+        >
+          Try again
+        </button>
+      </>
+    )
+  if (!brief)
+    return (
+      <p className="inline" role="status">
+        <LoaderCircle className="spin" /> Preparing a briefing from the first page…
+      </p>
+    )
+  if (!brief.count) return <p role="status">No stories match this query right now.</p>
+  if (!brief.highlights.length && !brief.also.length)
+    return <p role="status">There wasn’t enough detail in the first page to write a sourced briefing.</p>
+  return (
+    <div className="query-brief">
+      <small>
+        First page · {brief.count} {brief.count === 1 ? 'story' : 'stories'} · Based on excerpts
+        {brief.fallback && ' · All priorities'}
+      </small>
+      {brief.highlights.map(({ heading, summary, source }) => (
+        <div className="brief-highlight" key={source.id}>
+          <h3>{heading}</h3>
+          <p>{summary}</p>
+          <Original source={source} />
+        </div>
+      ))}
+      {!!brief.also.length && (
+        <>
+          <h3>In brief</h3>
+          <ul>
+            {brief.also.map(({ point, source }) => (
+              <li key={source.id}>
+                {point}
+                <Original source={source} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   )
 }
 

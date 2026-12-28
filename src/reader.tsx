@@ -270,6 +270,7 @@ function InlineArticle({
 }
 
 export function ReaderList({
+  briefButton,
   rules,
   sources,
   scope,
@@ -286,6 +287,7 @@ export function ReaderList({
   open,
   help,
 }: StreamProps & {
+  briefButton?: React.ReactNode
   stories: Card[]
   loading: boolean
   enabled: boolean
@@ -504,6 +506,7 @@ export function ReaderList({
           <>
             <h1>{readerScopeLabel(scope, sources)}</h1>
             {!!count && <b>({count})</b>}
+            {briefButton}
             <button
               ref={markButton}
               className="gr-mark-all"

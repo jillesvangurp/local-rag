@@ -1,3 +1,4 @@
+import { briefQuery, editorialGuidance, storyDate } from './query-brief.ts'
 import { resolvePublication, savedPublication } from './publication-range.ts'
 import { localeFilter, localeTag, matchesLocale, sourceLocale } from './locale.ts'
 import { areas, areaEdit, editArea, suggestAreas } from './areas.ts'
@@ -519,6 +520,11 @@ export const tools: Record<string, Tool> = {
     z.object({ id: id.optional() }),
     ({ id }) => ({ savedQueries: savedQueries(id) }),
   ),
+  brief_query: tool(
+    'Write a ranked TL;DR of the first page of a saved query from list_queries, with original article links. Runs local analysis on demand without marking anything read.',
+    z.strictObject({ id }),
+    ({ id }) => briefQuery(id),
+  ),
   run_query: tool(
     'Run a saved browse or Reader query by ID from list_queries against the current library without changing read status. If more is true, pass next as the complete arguments for the next page.',
     z.strictObject({
@@ -714,12 +720,6 @@ const chatInput = z.object({
     .max(16),
   id: id.optional(),
 })
-const editorialGuidance = [
-  'For news briefings, lead with the most consequential change for this reader. Explain who is affected and why it matters through a specific consequence or pending decision stated in the reports. Omit predicted impacts.',
-  'Respect the requested time window. Weigh urgency, scale, relevance to the reader and what is new. A ranking reason signals interest, not importance. Publication time alone does not establish when an event happened. Skip routine items and passing mentions.',
-  'Combine reports only about the same event. A shared topic is not a connection. Attribute each action to the actor that took it. If two parties object and one threatens action, name only that one for the threat.',
-  'Preserve uncertainty and conditions. Omit secondary statistics. If a number is essential, keep the exact measure and denominator. A share of all cases is different from a rate within a group.',
-].join('\n')
 const decision = z.object({
   tool: z.enum(['answer', 'general', ...Object.keys(tools)]),
 })
@@ -849,12 +849,6 @@ async function sourceAnswer(
   return lines.length
     ? lines.join('\n') + '\n\n*Suggestions from general knowledge. I haven’t checked the feeds live.*'
     : 'I couldn’t identify another publication with confidence. Would you prefer a specific language or type of reporting?'
-}
-function storyDate(s: Pick<ReturnType<typeof details>, 'publication' | 'published'>) {
-  const date = new Date(s.published)
-  if (s.publication === 'arrival' || s.publication === 'pending') return { fetched: date.toISOString() }
-  if (s.publication === 'updated') return { updated: date.toLocaleDateString('sv-SE') }
-  return { published: s.publication === 'date' ? date.toLocaleDateString('sv-SE') : date.toISOString() }
 }
 // Keep complete reports within the prompt budget, without card metadata or partial stories.
 function briefingReports(stories: Awaited<ReturnType<typeof browse>>['stories'], current: unknown) {

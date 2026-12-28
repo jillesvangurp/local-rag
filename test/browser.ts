@@ -709,11 +709,45 @@ try {
     await page.locator('dialog').getByRole('button', { name: 'Save query', exact: true }).click()
     const savedQuery = page.locator('nav').getByText('Without transport', { exact: true })
     await savedQuery.waitFor()
+    const briefCalls: number[] = []
+    const original = 'https://example.org/dispatch'
+    await page.context().route(original, (route) => route.fulfill({ body: 'Original article' }))
+    await page.route('**/api/tool/brief_query', (route) => {
+      briefCalls.push(route.request().postDataJSON().id)
+      if (briefCalls.length === 1) return route.fulfill({ status: 400, json: { error: 'Offline' } })
+      const source = { id: 1, title: 'Dispatch 1', name: 'Sample', url: original }
+      return route.fulfill({
+        json: {
+          count: 30,
+          highlights: [{ heading: 'Lead story', summary: 'Why it matters.', source }],
+          also: [{ point: 'A smaller development.', source: { ...source, id: 2 } }],
+        },
+      })
+    })
+    assert.equal(await page.locator('nav').getByText('TL;DR').count(), 0)
+    const queryBrief = page
+      .locator('main .heading')
+      .getByRole('button', { name: 'TL;DR for Without transport' })
+    await queryBrief.click()
+    await dialog.getByRole('alert').waitFor()
+    await dialog.getByRole('button', { name: 'Try again' }).click()
+    await dialog.getByText('Why it matters.').waitFor()
+    assert.deepEqual(briefCalls, [5, 5])
+    assert.deepEqual(await dialog.locator('h3').allTextContents(), ['Lead story', 'In brief'])
+    const originals = dialog.getByRole('link')
+    assert.equal(await originals.count(), 2)
+    assert.equal(await originals.last().getAttribute('target'), '_blank')
+    const [opened] = await Promise.all([page.waitForEvent('popup'), originals.first().click()])
+    assert.equal(opened.url(), original)
+    await opened.close()
+    await dialog.getByLabel('Close dialog').click()
     await page.locator('.explorer').getByText('Reset all').click()
     await page.getByText('63 stories', { exact: true }).waitFor()
     assert.equal(await priority.inputValue(), '0')
     assert.equal(await page.getByLabel('Minimum source priority', { exact: true }).inputValue(), '1')
+    assert.equal(await queryBrief.count(), 0)
     await savedQuery.click()
+    await queryBrief.waitFor()
     await page.getByRole('button', { name: 'Include #transport', exact: true }).waitFor()
     assert.equal(await priority.inputValue(), '1')
     await page.locator('.explorer').getByText('Updating…').waitFor({ state: 'hidden' })
@@ -949,7 +983,7 @@ try {
     await page.getByText('No recorded decisions for this story.').waitFor()
     await page.getByText('Translate to English', { exact: false }).first().waitFor()
     assert.deepEqual(insights, [])
-    await page.getByRole('button', { name: 'TL;DR' }).click()
+    await page.getByRole('button', { name: 'TL;DR', exact: true }).click()
     await page.locator('.tldr strong').waitFor()
     assert.equal(await page.locator('.tldr li').count(), 2)
     assert.deepEqual(insights, ['tldr'])
@@ -1389,6 +1423,12 @@ try {
     await explorerCard.getByText('65 stories', { exact: true }).waitFor()
     await page.locator('nav').getByText('US subscriptions', { exact: true }).click()
     await explorerCard.getByText('2 stories', { exact: true }).waitFor()
+    await page
+      .locator('main .gr-bar')
+      .getByRole('button', { name: 'TL;DR for US subscriptions' })
+      .click()
+    await dialog.getByText('A smaller development.').waitFor()
+    await dialog.getByLabel('Close dialog').click()
     await page.getByTitle('Edit query US subscriptions').click()
     await page.getByText('Delete query', { exact: true }).click()
     await page.locator('dialog').getByText('Delete', { exact: true }).click()

@@ -905,3 +905,73 @@ dialog {
   width: 14px;
   height: 14px;
 }
+.heading .ai-trigger {
+  flex: none;
+}
+.heading:has(.ai-trigger) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.gr-bar .ai-trigger {
+  flex: none;
+  min-height: 26px;
+}
+@media (max-width: 470px) {
+  .gr-bar .ai-trigger svg {
+    display: none;
+  }
+}
+dialog:has(.query-brief) header {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding-block: 8px;
+  margin-block: -8px 8px;
+}
+dialog.wide h2,
+.query-brief {
+  overflow-wrap: anywhere;
+}
+.query-brief {
+  line-height: 1.55;
+  font-size: 15px;
+}
+.query-brief small {
+  color: var(--soft);
+}
+.brief-highlight {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.brief-highlight h3 {
+  font: 620 21px/1.25 var(--serif);
+  margin: 0;
+}
+.brief-highlight:first-of-type h3 {
+  font-size: 26px;
+}
+.brief-highlight p {
+  margin: 7px 0;
+}
+.query-brief ul {
+  padding-left: 1.25em;
+}
+.query-brief li + li {
+  margin-top: 12px;
+}
+.brief-link {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+  gap: 3px;
+  min-height: 24px;
+}
+.brief-link:hover {
+  text-decoration: underline;
+}
+.brief-link svg {
+  width: 15px;
+  height: 15px;
+}
