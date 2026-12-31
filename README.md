@@ -6,6 +6,8 @@ Follow news sites, blogs, Mastodon and Bluesky accounts, and YouTube channels. L
 
 In [Local Rag, my own personal newspaper](https://www.jillesvangurp.com/blog/2026-12-25-local-rag-my-own-personal-newspaper) I explain why I built this, with screenshots of my feeds, a discussion with a local LLM and the rules I use to filter out sports coverage in the FAZ.
 
+For the latest changes, [run Local Rag from source](#from-source). The [packaged ZIPs](#from-a-packaged-zip) can lag behind `main`.
+
 ## My own personal editor
 
 Some bloggers post twice a year and I want to read every word. Some news sites publish hundreds of stories a day and I might be interested in two of them. Guess what gets buried in a chronological feed.
@@ -30,11 +32,39 @@ You can read feeds, [import your subscriptions](#bulk-import), [set up rules](#s
 
 Optional [local models](#local-models) help group related stories, separate reporting from opinion, summarize and translate articles, and tune the rules. You can also [connect an assistant via MCP](#connect-an-assistant).
 
-If you downloaded the code from GitHub, [run it from source](#from-source). The launchers below come with a [packaged build](#build-a-zip-to-share).
+### From source
+
+You'll need [Node.js](https://nodejs.org/) 24.12 or newer and npm. If you use nvm, run `nvm install` in the project folder before `npm ci` to use the version in `.nvmrc`.
+
+```sh
+git clone https://github.com/jillesvangurp/local-rag.git
+cd local-rag
+npm ci
+npm start
+```
+
+Without Git, [download the source ZIP](https://github.com/jillesvangurp/local-rag/archive/refs/heads/main.zip), extract it and run the last two commands in the `local-rag-main` folder.
+
+The first start builds the UI. Open [http://127.0.0.1:6078/](http://127.0.0.1:6078/) in your browser. Click **Add source**, paste a site or feed URL, then click **Preview** and **Follow source**. Leave the terminal open while you read. Press Ctrl+C to stop the server. Next time, just run `npm start` in the same folder.
+
+Local Rag stores your library in `data/` inside the project folder. If you're switching from a packaged ZIP and want to keep using its library, stop the packaged reader first. Set `READER_DATA_DIR` to the absolute path of the `.local-rag` folder in your home directory each time you start from source. On macOS or Linux, use `READER_DATA_DIR="$HOME/.local-rag" npm start`.
+
+#### Updating a Git checkout
+
+Stop the server with Ctrl+C, then run these commands in the project folder.
+
+```sh
+git pull --ff-only
+npm ci
+npm run build
+npm start
+```
+
+`npm start` reuses the UI in `dist/` if it already exists. That's why you need `npm run build` after pulling frontend changes or making your own. The build leaves your library in place.
 
 ### From a packaged ZIP
 
-Extract the entire ZIP into a new folder. Platform builds include Node.js. The smaller portable build needs [Node.js](https://nodejs.org/) 24.12 or newer.
+Extract the entire [packaged build](#build-a-zip-to-share) into a new folder. Platform builds include Node.js. The smaller portable build needs [Node.js](https://nodejs.org/) 24.12 or newer.
 
 | System | Start the reader |
 | --- | --- |
@@ -48,25 +78,7 @@ The ZIP keeps your library in `.local-rag` in your home folder. To update, stop 
 
 For optional commands in this guide, replace `npm run` with `"./Local Rag.command"` or `".\Local Rag.cmd"` (Windows Command Prompt) from the extracted folder and omit the npm argument separator `--`. For example, on macOS you can import subscriptions with `"./Local Rag.command" import ~/Downloads/subscriptions.opml`. See `Start here.txt` in the ZIP for more examples.
 
-### From source
-
-Install [Node.js](https://nodejs.org/) 24.12 or newer and npm. If you use nvm, run `nvm install` in the project folder to use the version in `.nvmrc`.
-
-Either [download the source ZIP](https://github.com/jillesvangurp/local-rag/archive/refs/heads/main.zip) and open a terminal in the extracted `local-rag-main` folder, or clone the repository with Git.
-
-```sh
-git clone https://github.com/jillesvangurp/local-rag.git
-cd local-rag
-```
-
-In the project folder, run these two commands.
-
-```sh
-npm ci
-npm start
-```
-
-The first start builds the UI. Open [Local Rag](http://127.0.0.1:6078/). Run `npm run build` again after frontend changes. A checkout uses its own `data/` folder. To share an existing library, stop the running copy and set `READER_DATA_DIR` to the absolute path of that folder before launching the other copy.
+### Changing the port
 
 The default port is `6078` (BLOG on an upside-down calculator). For either installation, set `PORT` to use a different port. Use the same value when generating the MCP configuration. The optional Firefox add-on only connects to the default address.
 
