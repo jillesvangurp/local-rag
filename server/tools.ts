@@ -2,7 +2,7 @@ import { briefQuery, editorialGuidance, storyDate } from './query-brief.ts'
 import { resolvePublication, savedPublication } from './publication-range.ts'
 import { localeFilter, localeTag, matchesLocale, sourceLocale } from './locale.ts'
 import { areas, areaEdit, editArea, suggestAreas } from './areas.ts'
-import { newsSections, sourceSections } from './genre.ts'
+import { sourceSections } from './genre.ts'
 import { exploreOptions, readerOptions, readerScope, readerStream } from './reader.ts'
 import { newspaper } from './newspaper.ts'
 import { sharedLinks, setSharedLimit } from './shared.ts'
@@ -47,7 +47,6 @@ import {
   related,
   savedQueries,
   suggestions,
-  views,
 } from './rank.ts'
 import { one, run, source, sources, story, follow, refresh, setIntervalMinutes } from './db.ts'
 import { domain } from './links.ts'
@@ -55,43 +54,22 @@ import { chatModel } from './models.ts'
 import { ask, ensureBody, summarize, health } from './ai.ts'
 const id = z.number().int().positive()
 const name = z.string().trim().min(1).max(100)
-const priority = z
-  .number()
-  .int()
-  .min(1)
-  .max(5)
-  .describe('1 highlights only, 5 every item. Use 5 only when explicitly requested.')
+const priority = exploreOptions.shape.minPriority.unwrap()
 const category = z.enum(categories)
 const newsSection = z
   .enum(sourceSections)
   .describe(
     'Route all reporting from this feed to local (and its linked areas), technology, world or other. Use mixed for per-story classification, auto to detect the feed.',
   )
-const scores = z.partialRecord(z.enum(fields), z.number().min(0).max(100))
 const days = id.max(365)
-const language = z.string().regex(/^[a-z]{2,3}$/)
+const language = exploreOptions.shape.language.unwrap()
 const targetLanguage = z.literal('English').default('English')
 const period = z.number().int().nonnegative()
 const filter = z.object({
   aggregate: z.boolean().optional(),
   ...exploreOptions.shape,
-  thread: id.optional(),
-  language: language.optional(),
-  minSeconds: period.optional(),
-  maxSeconds: period.optional(),
-  resume: z.boolean().optional(),
-  annotated: z.boolean().optional(),
-  minScores: scores.optional(),
-  maxScores: scores.optional(),
-  view: z.enum(views).optional(),
   shelf: z.enum(shelves).optional(),
-  minPriority: priority.optional(),
-  query: z.string().trim().max(250).optional(),
-  topic: name.optional(),
   source: id.optional(),
-  category: category.exclude(['auto']).optional(),
-  section: z.enum([...newsSections, 'nonlocal']).optional(),
-  area: name.optional(),
   unread: z.boolean().optional(),
   latest: z.boolean().optional(),
   oldest: z.boolean().optional(),
@@ -522,8 +500,8 @@ export const tools: Record<string, Tool> = {
   ),
   brief_query: tool(
     'Write a ranked TL;DR of the first page of a saved query from list_queries, with original article links. Runs local analysis on demand without marking anything read.',
-    z.strictObject({ id }),
-    ({ id }) => briefQuery(id),
+    z.strictObject({ id, reader: z.boolean().optional() }),
+    ({ id, reader }) => briefQuery(id, reader),
   ),
   run_query: tool(
     'Run a saved browse or Reader query by ID from list_queries against the current library without changing read status. If more is true, pass next as the complete arguments for the next page.',
@@ -551,7 +529,7 @@ export const tools: Record<string, Tool> = {
       }
       if (offset !== undefined) throw Error('Use the returned cursor for Reader queries.')
       // Keep the original time window and story cutoff while paging through Reader.
-      const page = readerStream({
+      const page = await readerStream({
         scope: state.scope,
         filter: cursor ? resolvePublication(state.filter, cursor.asOf) : state.filter,
         through: cursor?.through,

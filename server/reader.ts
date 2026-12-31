@@ -4,8 +4,18 @@ import { languageFilter, localeFilter } from './locale.ts'
 import { z } from 'zod'
 import { buckets } from './editorial.ts'
 import { run } from './db.ts'
-import { shelves } from './genre.ts'
-import { aggregateStories, card, current, done, explorePredicates } from './rank.ts'
+import { fields } from './editor.ts'
+import { newsSections, shelves } from './genre.ts'
+import {
+  aggregateStories,
+  card,
+  categories,
+  current,
+  done,
+  explorePredicates,
+  search,
+  views,
+} from './rank.ts'
 
 const id = z.number().int().positive()
 export const readerScope = z.union([z.literal('all'), z.literal('starred'), z.enum(shelves), id])
@@ -35,7 +45,30 @@ const tagList = z
   .describe(
     'Plain tag names or typed tags. Source matches subscription labels, publisher uses the source ID as a string, language matches the source language across regions (en), locale accepts en or en-GB, length is long, short or unknown.',
   )
+const priority = z
+  .number()
+  .int()
+  .min(1)
+  .max(5)
+  .describe('1 highlights only, 5 every item. Use 5 only when explicitly requested.')
+const scores = z.partialRecord(z.enum(fields), z.number().min(0).max(100))
+const language = z.string().regex(/^[a-z]{2,3}$/)
 export const exploreOptions = z.strictObject({
+  thread: id.optional(),
+  language: language.optional(),
+  minSeconds: period.optional(),
+  maxSeconds: period.optional(),
+  resume: z.boolean().optional(),
+  annotated: z.boolean().optional(),
+  minScores: scores.optional(),
+  maxScores: scores.optional(),
+  view: z.enum(views).optional(),
+  minPriority: priority.optional(),
+  query: z.string().trim().max(250).optional(),
+  topic: z.string().trim().min(1).max(100).optional(),
+  category: z.enum(categories).exclude(['auto']).optional(),
+  section: z.enum([...newsSections, 'nonlocal', 'general']).optional(),
+  area: z.string().trim().min(1).max(100).optional(),
   locale: localeFilter.optional(),
   publishedHours: id.max(2160).optional(),
   publicationRange: z
@@ -72,7 +105,7 @@ function matches(scope: ReaderScope, item: Item) {
 
 // Explore applies across subscriptions. The selected folder or source narrows
 // the list and its charts, while the tree keeps all matching subscriptions.
-function selection(scope: ReaderScope, filter: ReaderFilter, through: number, charts: boolean) {
+async function selection(scope: ReaderScope, filter: ReaderFilter, through: number, charts: boolean) {
   const now = Date.now()
   filter = resolvePublication(filter, now)
   const { matchesBase, matchesTime, matchesPriority } = explorePredicates(filter)
@@ -83,14 +116,18 @@ function selection(scope: ReaderScope, filter: ReaderFilter, through: number, ch
   const rows: Item[] = []
   const timeline: Item[] = []
   const priorities: Item[] = []
-  for (const item of current().items) {
-    if (
-      item.id > through ||
-      !item.publisher.active ||
-      !matchesBase(item) ||
-      (filter.hideRead && done(item))
-    )
-      continue
+  const eligible = (item: Item) =>
+    item.id <= through && item.publisher.active && matchesBase(item) && !(filter.hideRead && done(item))
+  const { items } = current()
+  // Apply the saved constraints before the search engine limits its results.
+  const pool = filter.query
+    ? items.filter(
+        (item) => eligible(item) && matches(scope, item) && matchesTime(item) && matchesPriority(item),
+      )
+    : items
+  const hits = filter.query && pool.length ? await search(filter.query, pool) : undefined
+  for (const item of pool) {
+    if (hits ? !hits.has(item.id) : !eligible(item)) continue
     const inScope = matches(scope, item)
     const inTime = matchesTime(item)
     const inPriority = matchesPriority(item)
@@ -116,14 +153,14 @@ function selection(scope: ReaderScope, filter: ReaderFilter, through: number, ch
 
 // Freeze relative dates for pagination and Mark all as read. Keep the library's
 // publication order and individual posts without any ranking or expiry rules.
-export function readerStream({
+export async function readerStream({
   scope,
   before,
   limit,
   filter = {},
   through = current().latestStory,
 }: z.infer<typeof readerOptions>) {
-  const { rows, counts, facets } = selection(scope, filter, through, !before)
+  const { rows, counts, facets } = await selection(scope, filter, through, !before)
   const start = before
     ? rows.findIndex(
         (s) => s.published < before.published || (s.published === before.published && s.id < before.id),
@@ -139,9 +176,9 @@ export const markReaderOptions = z.strictObject({
   filter: exploreOptions,
 })
 
-export function markReaderRead({ scope, through, filter }: z.infer<typeof markReaderOptions>) {
+export async function markReaderRead({ scope, through, filter }: z.infer<typeof markReaderOptions>) {
   const { aliases } = current()
-  const { rows } = selection(scope, filter, through, false)
+  const { rows } = await selection(scope, filter, through, false)
   const marked = new Set(rows.filter((item) => !done(item)).map((item) => item.id))
   const ids = [...marked]
   for (const [alias, lead] of aliases) if (marked.has(lead)) ids.push(alias)
@@ -152,6 +189,6 @@ export function markReaderRead({ scope, through, filter }: z.infer<typeof markRe
       JSON.stringify(ids),
     )
   }
-  const { counts, facets } = selection(scope, filter, through, true)
+  const { counts, facets } = await selection(scope, filter, through, true)
   return { marked: [...marked], counts, facets }
 }

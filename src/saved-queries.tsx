@@ -23,21 +23,19 @@ export const viewNames = {
 function querySummary(state: Query, sources: Library['sources']) {
   const f: Filter = state.filter
   const sections = { ...newsSections, nonlocal: 'Non-local', general: 'General' }
-  const view =
-    state.mode === 'reader'
-      ? 'Rag Reader · ' + readerScopeLabel(state.scope, sources)
-      : [
-          viewNames[f.view ?? 'home'],
-          f.shelf,
-          f.source && readerScopeLabel(f.source, sources),
-          f.category && types[f.category],
-          f.section && sections[f.section],
-          f.area,
-          f.topic,
-          f.thread && 'Thread ' + f.thread,
-        ]
-          .filter(Boolean)
-          .join(' · ')
+  const view = [
+    state.mode === 'reader' && 'Reader view · ' + readerScopeLabel(state.scope, sources),
+    state.mode === 'browse' ? viewNames[f.view ?? 'home'] : f.view && viewNames[f.view],
+    f.shelf,
+    f.source && readerScopeLabel(f.source, sources),
+    f.category && types[f.category],
+    f.section && sections[f.section],
+    f.area,
+    f.topic,
+    f.thread && 'Thread ' + f.thread,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const hideRead = state.mode === 'reader' ? f.hideRead : browseMode(f).hideRead
   const scores = (values: Filter['minScores'], sign: string) =>
     Object.entries(values ?? {}).map(
@@ -92,7 +90,7 @@ export function SavedQueries({
 }: {
   queries: SavedQuery[]
   active?: number
-  open: (state: Query) => void
+  open: (state: Query, id: number) => void
   edit: (id: number) => void
 }) {
   if (!queries.length) return null
@@ -104,7 +102,7 @@ export function SavedQueries({
           <button
             title={name}
             aria-current={id === active ? 'page' : undefined}
-            onClick={() => open(state)}
+            onClick={() => open(state, id)}
           >
             <Tags />
             <span>{name}</span>
@@ -133,13 +131,13 @@ function Original({ source }: Pick<QueryBrief['highlights'][number], 'source'>) 
   )
 }
 
-export function QueryBriefing({ id }: { id: number }) {
+export function QueryBriefing({ id, reader }: { id: number; reader: boolean }) {
   const [brief, setBrief] = useState<QueryBrief>()
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
   useEffect(() => {
     let active = true
-    tool<QueryBrief>('brief_query', { id })
+    tool<QueryBrief>('brief_query', { id, reader })
       .then((result) => {
         if (active) setBrief(result)
       })
@@ -149,7 +147,7 @@ export function QueryBriefing({ id }: { id: number }) {
     return () => {
       active = false
     }
-  }, [id, attempt])
+  }, [id, reader, attempt])
   if (failed)
     return (
       <>

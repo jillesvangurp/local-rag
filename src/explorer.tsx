@@ -297,7 +297,7 @@ export function StoryExplorer({
   filter,
   go,
   loading,
-  reader = false,
+  archive = false,
 }: {
   library?: Library
   exploreAll?: () => void
@@ -306,17 +306,20 @@ export function StoryExplorer({
   go: (filter: Filter) => void
   loading: boolean
   saveQuery: () => void
-  reader?: boolean
+  archive?: boolean
 }) {
   const sources = library?.sources ?? []
-  const storageKey = reader ? 'readerExplore' : 'explore'
-  const [open, expand] = useState(localStorage.getItem(storageKey) !== 'closed')
+  const storageKey = 'explore'
+  const [open, expand] = useState(() => {
+    const saved = localStorage.getItem(storageKey) ?? localStorage.getItem('readerExplore')
+    return saved ? saved === 'open' : !archive
+  })
   const [draft, setDraft] = useState<number>()
   const dragging = useRef(false)
   const minimum = draft ?? levels.indexOf(filter.readPriority ?? filter.minReadPriority ?? 'avoid')
   const exact = draft === undefined ? filter.readPriority : undefined
   const priorityLabel = storyPriorityLabel(filter, draft)
-  const hidden = reader ? !!filter.hideRead : browseMode(filter).hideRead
+  const hidden = browseMode(filter).hideRead
   const sourceList = !!(filter.source || filter.shelf)
   const change = (f: Filter) => go({ ...filter, ...f })
   const within = (hours: number) => {
@@ -332,7 +335,6 @@ export function StoryExplorer({
   const windowHours = customDates ? undefined : filter.publishedHours || 0
   const summary = customDates || filter.publishedHours ? publicationLabel(filter) : ''
   function reset() {
-    if (reader) return go({})
     const { view, source, shelf, query, topic, area, thread } = filter
     go({
       view,
@@ -342,9 +344,9 @@ export function StoryExplorer({
       topic,
       area,
       thread,
-      category: area || shelf === 'News' ? 'news' : undefined,
+      category: area || (!archive && shelf === 'News') ? 'news' : undefined,
       section: area ? 'local' : undefined,
-      unread: sourceList || undefined,
+      unread: (!archive && sourceList) || undefined,
       minPriority: view === 'quiet' ? filter.minPriority : 1,
     })
   }
@@ -383,7 +385,7 @@ export function StoryExplorer({
           onClick={() =>
             change({
               hideRead: !hidden,
-              unread: !hidden && sourceList && !filter.resume ? true : undefined,
+              unread: !archive && !hidden && sourceList && !filter.resume ? true : undefined,
             })
           }
         >

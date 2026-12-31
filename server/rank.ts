@@ -1,6 +1,6 @@
 import { resolvePublication } from './publication-range.ts'
 import type { ReaderFilter, ReaderScope } from './reader.ts'
-import { sourceLanguage, tagName, type Tag, type TagGroups } from './tag-types.ts'
+import { sourceLanguage, tagName, type TagGroups } from './tag-types.ts'
 import { charactersPerMinute, countTags, lengthTag, tagMatcher } from './tags.ts'
 import { localeTag, matchesLocale } from './locale.ts'
 import { distinctArticles } from './story-identity.ts'
@@ -20,7 +20,7 @@ import {
   type Assessment,
 } from './editor.ts'
 import { areas, newsClassifier } from './areas.ts'
-import { sourceSection, storyType, type newsSections } from './genre.ts'
+import { sourceSection, storyType, type shelves } from './genre.ts'
 import { compileRules, storedConfig } from './source-rules.ts'
 import { shelf, normalize, sharedTag, isShared } from './tags.ts'
 import {
@@ -66,37 +66,12 @@ type Item = Story & {
   known: boolean
 }
 export const views = ['home', 'all', 'quiet', 'history', 'discover', 'media'] as const
-export type Filter = {
+export type Filter = ReaderFilter & {
   aggregate?: boolean
-  publishedHours?: number
-  publicationRange?: ReaderFilter['publicationRange']
-  readPriority?: Bucket
-  minReadPriority?: Bucket
-  hideRead?: boolean
-  view?: (typeof views)[number]
-  tags?: Tag[]
-  excludeTags?: Tag[]
-  shelf?: string
-  locale?: string
-  language?: string
-  since?: number
-  before?: number
-  minSeconds?: number
-  maxSeconds?: number
-  thread?: number
-  annotated?: boolean
-  minScores?: Partial<Grades>
-  maxScores?: Partial<Grades>
-  resume?: boolean
-  minPriority?: number
-  category?: string
-  section?: (typeof newsSections)[number] | 'nonlocal' | 'general'
-  area?: string
-  oldest?: boolean
+  shelf?: (typeof shelves)[number]
   source?: number
-  topic?: string
-  query?: string
   unread?: boolean
+  oldest?: boolean
   latest?: boolean
   limit?: number
   offset?: number
@@ -500,7 +475,7 @@ export function info() {
     analyzed: active.filter((s) => s.summary).length,
   }
 }
-async function search(query: string, items: Item[]) {
+export async function search(query: string, items: Item[]) {
   const { index } = current()
   const scores = new Map<number, number>()
   const field = () => new TextFieldIndex(undefined, undefined, RankingAlgorithm.BM25)
@@ -586,6 +561,9 @@ function publicationWindows(category?: string) {
   }
 }
 export function explorePredicates(f: Filter, excludeShared = false) {
+  const topic = f.topic && (current().topics.find((t) => t.name === f.topic) ?? { name: f.topic, v: [] })
+  const minimums = Object.entries(f.minScores ?? {})
+  const maximums = Object.entries(f.maxScores ?? {})
   const locale = f.locale && localeTag(f.locale)
   const positive = f.tags?.map(tagMatcher) || []
   const negative = f.excludeTags?.map(tagMatcher) || []
@@ -598,6 +576,32 @@ export function explorePredicates(f: Filter, excludeShared = false) {
   const matchesTime = (s: Item) =>
     (from === undefined || s.published >= from) && (until === undefined || s.published < until)
   function matchesBase(s: Item) {
+    if (f.thread && s.a.thread !== f.thread) return false
+    if (f.language && s.a.language !== f.language) return false
+    if (f.annotated && !s.note) return false
+    if (s.publisher.priority < (f.minPriority ?? 1)) return false
+    if (f.category && s.type !== f.category) return false
+    if (f.section === 'general') {
+      if (s.coverage?.section !== 'world' && s.coverage?.section !== 'other') return false
+    } else if (f.section === 'nonlocal') {
+      if (!s.coverage || s.coverage.section === 'local') return false
+    } else if (f.section && s.coverage?.section !== f.section) return false
+    if (f.area && !s.coverage?.areas.includes(f.area)) return false
+    if (
+      (f.view === 'quiet' && s.publisher.priority !== 5) ||
+      (f.view === 'media' && !s.media) ||
+      (f.view === 'history' && !s.seen && !s.visited)
+    )
+      return false
+    if (topic && !match(s, topic)) return false
+    if (
+      (f.minSeconds && s.duration < f.minSeconds) ||
+      (f.maxSeconds && (!s.duration || s.duration > f.maxSeconds))
+    )
+      return false
+    if (f.resume && (!s.position || (s.duration && s.position >= s.duration - 5))) return false
+    for (const [field, value] of minimums) if (s.grades[field as keyof Grades] < value) return false
+    for (const [field, value] of maximums) if (s.grades[field as keyof Grades] > value) return false
     if (!matchesLocale(s.publisher.locale, locale)) return false
     if ((f.since && s.published < f.since) || (f.before && s.published >= f.before)) return false
     if (!positive.every((test) => test(s.tagGroups)) || negative.some((test) => test(s.tagGroups)))
@@ -671,7 +675,6 @@ export async function browse(f: Filter = {}) {
     .filter((s) => s.seen || s.visited)
     .sort((a, b) => (b.seen || b.published) - (a.seen || a.published))
     .slice(0, 20)
-  const topic = topics.find((t) => t.name === f.topic) ?? { name: f.topic || '', v: [] }
   const { matchesBase, matchesTime, matchesPriority } = explorePredicates(
     f,
     !f.source && view !== 'history',
@@ -688,20 +691,7 @@ export async function browse(f: Filter = {}) {
     // Filter before grouping, publisher budgets and pagination, including
     // high-priority publishers. Explicit lookups stay complete.
     if (recommend && s.readPriority === 'avoid') return false
-    if (f.thread && s.a.thread !== f.thread) return false
-    if (f.language && s.a.language !== f.language) return false
-    if (f.annotated && !s.note) return false
     if (!matchesBase(s)) return false
-    if (
-      (f.minSeconds && s.duration < f.minSeconds) ||
-      (f.maxSeconds && (!s.duration || s.duration > f.maxSeconds))
-    )
-      return false
-    if (f.resume && (!s.position || (s.duration && s.position >= s.duration - 5))) return false
-    for (const [field, value] of Object.entries(f.minScores || {}))
-      if (s.grades[field as keyof Grades] < value) return false
-    for (const [field, value] of Object.entries(f.maxScores || {}))
-      if (s.grades[field as keyof Grades] > value) return false
     if (!f.source && !f.query && ['home', 'discover'].includes(view) && s.publisher.priority !== 5) {
       if (s.muted || s.known || s.signal === 'known' || s.published <= s.a.checkpoint) return false
       for (const r of prefs.rules)
@@ -715,23 +705,9 @@ export async function browse(f: Filter = {}) {
     }
     if (f.shelf && f.shelf !== s.publisher.shelf) return false
     if (!s.publisher.active && !(view === 'all' && f.annotated)) return false
-    if (s.publisher.priority < (f.minPriority ?? 1)) return false
-    if (f.category && s.type !== f.category) return false
     if (hideRead && isRead(s)) return false
-    if (f.section === 'general') {
-      if (s.coverage?.section !== 'world' && s.coverage?.section !== 'other') return false
-    } else if (f.section === 'nonlocal') {
-      if (!s.coverage || s.coverage.section === 'local') return false
-    } else if (f.section && s.coverage?.section !== f.section) return false
-    if (f.area && !s.coverage?.areas.includes(f.area)) return false
     if (currentOnly && (s.skipped || expired(s))) return false
-    if ((f.source && s.source !== f.source) || (f.topic && !match(s, topic))) return false
-    if (
-      (view === 'quiet' && s.publisher.priority !== 5) ||
-      (view === 'media' && !s.media) ||
-      (view === 'history' && !s.seen && !s.visited)
-    )
-      return false
+    if (f.source && s.source !== f.source) return false
     if (
       ['home', 'discover'].includes(view) &&
       !f.query &&

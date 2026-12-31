@@ -1,4 +1,6 @@
 import { test, beforeEach } from 'node:test'
+import type { Filter } from '../server/rank.ts'
+import { asReaderQuery } from '../server/browse-mode.ts'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
@@ -534,7 +536,7 @@ test('publisher groups keep blog posts out of News and section labels split mixe
   ])
   ingest(2, [entry(5)])
   assert.equal(info().sources.find((s) => s.id === 2)?.shelf, 'Blogs')
-  const find = (category: string) =>
+  const find = (category: Filter['category']) =>
     browse({ view: 'all', category }).then((p) => p.stories.map((s) => s.title))
   assert.deepEqual(await find('news'), ['Poll shows shift in public opinion'])
   const paper = info().sources.find((s) => s.id === 1)!
@@ -831,7 +833,7 @@ test('Reader lists the complete active archive by publication time and pages acr
     minPriority: 5,
     unread: true,
     oldest: true,
-  })) as ReturnType<typeof readerStream>
+  })) as Awaited<ReturnType<typeof readerStream>>
   assert.deepEqual(
     first.stories.map((s) => s.id),
     [1, 2, 4],
@@ -841,22 +843,22 @@ test('Reader lists the complete active archive by publication time and pages acr
   assert.equal(first.counts?.starredUnread, 1)
   assert.equal(first.counts?.through, 4)
   ingest(3, [entry(6)])
-  const next = readerStream({ scope: 'all', before: first.stories[2], limit: 3 })
+  const next = await readerStream({ scope: 'all', before: first.stories[2], limit: 3 })
   assert.deepEqual(
     next.stories.map((s) => s.id),
     [3],
   )
   assert.equal(next.more, false)
   assert.deepEqual(
-    readerStream({ scope: 'Blogs', limit: 20 }).stories.map((s) => s.id),
+    (await readerStream({ scope: 'Blogs', limit: 20 })).stories.map((s) => s.id),
     [1, 2],
   )
   assert.deepEqual(
-    readerStream({ scope: 3, limit: 20 }).stories.map((s) => s.id),
+    (await readerStream({ scope: 3, limit: 20 })).stories.map((s) => s.id),
     [6, 4, 3],
   )
   assert.deepEqual(
-    readerStream({ scope: 'starred', limit: 20 }).stories.map((s) => s.id),
+    (await readerStream({ scope: 'starred', limit: 20 })).stories.map((s) => s.id),
     [3],
   )
 })
@@ -875,11 +877,11 @@ test('Rag Reader marks a complete list including later pages, keeping other scop
   run('update stories set seen=123 where id=1')
   run('update stories set visited=1 where id=2')
   run('update stories set overrides=? where id in (3,66)', JSON.stringify({ starred: true }))
-  const page = readerStream({ scope: 1, limit: 60 })
+  const page = await readerStream({ scope: 1, limit: 60 })
   assert.ok(page.more)
   const through = page.counts!.through
   ingest(1, [entry(69, 5)])
-  const source = markReaderRead({ scope: 1, through, filter: {} })
+  const source = await markReaderRead({ scope: 1, through, filter: {} })
   assert.equal(source.marked.length, 62)
   assert.ok(story(64)?.seen)
   assert.equal(story(1)?.seen, 123)
@@ -889,12 +891,12 @@ test('Rag Reader marks a complete list including later pages, keeping other scop
   assert.ok(source.counts)
   assert.deepEqual(source.counts.unread, { 2: 1, 3: 2 })
   assert.equal(source.counts.starredUnread, 1)
-  assert.deepEqual(markReaderRead({ scope: 'Blogs', through, filter: {} }).marked, [65])
-  assert.deepEqual(markReaderRead({ scope: 'starred', through, filter: {} }).marked, [66])
-  assert.deepEqual(markReaderRead({ scope: 'all', through, filter: {} }).marked, [67])
+  assert.deepEqual((await markReaderRead({ scope: 'Blogs', through, filter: {} })).marked, [65])
+  assert.deepEqual((await markReaderRead({ scope: 'starred', through, filter: {} })).marked, [66])
+  assert.deepEqual((await markReaderRead({ scope: 'all', through, filter: {} })).marked, [67])
   assert.equal(story(68)?.seen, 0)
   assert.equal(story(69)?.seen, 0)
-  assert.deepEqual(markReaderRead({ scope: 'all', through, filter: {} }).marked, [])
+  assert.deepEqual((await markReaderRead({ scope: 'all', through, filter: {} })).marked, [])
 })
 
 test('saved slider ranges roll forward while Reader keeps its current selection frozen', async (t) => {
@@ -923,7 +925,7 @@ test('saved slider ranges roll forward while Reader keeps its current selection 
   assert.deepEqual(readerQuery.state.filter, { publicationRange: rolling })
   const read = () => readerStream({ scope: 'all', filter: readerQuery.state.filter, limit: 10 })
   const ids = async () => (await browse(browseQuery.state.filter)).stories.map((s) => s.id)
-  const first = read()
+  const first = await read()
   assert.deepEqual(await ids(), [3])
   assert.deepEqual(
     first.stories.map((s) => s.id),
@@ -934,10 +936,10 @@ test('saved slider ranges roll forward while Reader keeps its current selection 
   now += day
   assert.deepEqual(await ids(), [2])
   assert.deepEqual(
-    read().stories.map((s) => s.id),
+    (await read()).stories.map((s) => s.id),
     [2],
   )
-  assert.deepEqual(markReaderRead({ scope: 'all', through, filter }).marked, [3])
+  assert.deepEqual((await markReaderRead({ scope: 'all', through, filter })).marked, [3])
   assert.equal(story(2)?.seen, 0)
   for (const { id } of [browseQuery, readerQuery]) await execute('remove_query', { id })
 })
@@ -998,6 +1000,53 @@ test('saved one-sided sliders keep the opposite end open and bar selections stay
   }
 })
 
+test('Browse queries in Reader keep scope and filters through paging and bulk read', async () => {
+  const { readerOptions, readerStream, markReaderRead } = await import('../server/reader.ts')
+  run(
+    "update sources set shelf='News',category='news',news_section='local',manual_priority=4 where id in (1,2)",
+  )
+  await execute('area', { action: 'add', name: 'York', sources: [1] })
+  ingest(1, [
+    { ...entry(1), title: 'Tram update' },
+    { ...entry(2, 1), title: 'Tram plans' },
+    { ...entry(3), title: 'Rail plans' },
+    { ...entry(4), title: 'Tram news', section: 'opinion' },
+  ])
+  ingest(2, [{ ...entry(5), title: 'Tram route' }])
+  const filter = {
+    view: 'all',
+    shelf: 'News',
+    category: 'news',
+    section: 'local',
+    area: 'York',
+    query: 'tram',
+    language: 'und',
+    minPriority: 4,
+    unread: true,
+    oldest: true,
+  } as const
+  const state = asReaderQuery({ mode: 'browse', filter })
+  assert.equal(state.scope, 'News')
+  assert.equal(state.filter.hideRead, true)
+  assert.equal(asReaderQuery({ mode: 'browse', filter: { source: 2 } }).scope, 2)
+  const first = await readerStream(readerOptions.parse({ ...state, limit: 1 }))
+  assert.deepEqual(
+    first.stories.map((s) => s.id),
+    [1],
+  )
+  assert.deepEqual(first.counts?.matching, { 1: 2 })
+  const { through, filter: applied } = first.counts!
+  const selection = { scope: state.scope, through, filter: applied }
+  const next = await readerStream({ ...selection, before: first.stories[0], limit: 1 })
+  assert.deepEqual(
+    next.stories.map((s) => s.id),
+    [2],
+  )
+  assert.deepEqual((await markReaderRead(selection)).marked, [1, 2])
+  for (const id of [3, 4, 5]) assert.equal(story(id)?.seen, 0)
+  await execute('area', { action: 'remove', name: 'York' })
+})
+
 test('Reader Explore filters the list, tree and bulk read selection before pagination', async () => {
   const { readerStream, markReaderRead } = await import('../server/reader.ts')
   ingest(1, [entry(1), entry(2, 1), entry(3, 10)])
@@ -1006,13 +1055,13 @@ test('Reader Explore filters the list, tree and bulk read selection before pagin
   run('update stories set overrides=? where id in (1,2,3,4)', JSON.stringify({ shared: true }))
   run('update stories set seen=1 where id=4')
   const filter = { tags: ['shared'], publishedHours: 72 }
-  const page = readerStream({ scope: 'all', filter, limit: 1 })
+  const page = await readerStream({ scope: 'all', filter, limit: 1 })
   assert.equal(page.facets?.total, 3)
   assert.deepEqual(page.counts?.matching, { 1: 2, 2: 1 })
   assert.deepEqual(page.counts?.unread, { 1: 2 })
   assert.ok(page.more)
   const { through, filter: applied } = page.counts!
-  const next = readerStream({
+  const next = await readerStream({
     scope: 'all',
     before: page.stories[0],
     filter: applied,
@@ -1021,10 +1070,10 @@ test('Reader Explore filters the list, tree and bulk read selection before pagin
   })
   assert.equal(next.stories.length, 2)
   assert.equal(next.stories.at(-1)?.id, 2)
-  const source = readerStream({ scope: 1, filter, limit: 10 })
+  const source = await readerStream({ scope: 1, filter, limit: 10 })
   assert.equal(source.facets?.total, 2)
   assert.deepEqual(source.counts?.matching, page.counts?.matching)
-  const one = readerStream({
+  const one = await readerStream({
     scope: 'all',
     limit: 10,
     filter: { ...filter, hideRead: true, publicationRange: { until: Date.now() - day / 2 } },
@@ -1038,19 +1087,19 @@ test('Reader Explore filters the list, tree and bulk read selection before pagin
     one.facets?.timeline.reduce((a, b) => a + b, 0),
     2,
   )
-  const marked = markReaderRead({ scope: 'all', filter: one.counts!.filter, through })
+  const marked = await markReaderRead({ scope: 'all', filter: one.counts!.filter, through })
   assert.deepEqual(marked.marked, [2])
   assert.equal(marked.facets?.total, 0)
   assert.equal(story(1)?.seen, 0)
   assert.equal(story(3)?.seen, 0)
   assert.equal(story(4)?.seen, 1)
   assert.equal(story(5)?.seen, 0)
-  const tier = readerStream({
+  const tier = await readerStream({
     scope: 'all',
     limit: 10,
     filter: {
       excludeTags: ['shared'],
-      readPriority: readerStream({ scope: 3, limit: 1 }).stories[0].readPriority,
+      readPriority: (await readerStream({ scope: 3, limit: 1 })).stories[0].readPriority,
     },
   })
   assert.deepEqual(
@@ -1113,7 +1162,7 @@ test('source locale filters apply to existing stories, counts and bulk read befo
     regional.stories.map((s) => s.locale),
     ['nl-NL', 'nl-NL'],
   )
-  const excluded = readerStream({ scope: 'all', filter: { excludeTags: [dutch] }, limit: 10 })
+  const excluded = await readerStream({ scope: 'all', filter: { excludeTags: [dutch] }, limit: 10 })
   assert.deepEqual(
     excluded.stories.map((s) => s.id),
     [4],
@@ -1126,11 +1175,11 @@ test('source locale filters apply to existing stories, counts and bulk read befo
     ['nl-BE'],
   )
   const filter = { locale: 'nl-NL' }
-  const page = readerStream({ scope: 'all', filter, limit: 1 })
+  const page = await readerStream({ scope: 'all', filter, limit: 1 })
   assert.deepEqual(page.counts?.unread, { 1: 2 })
   assert.equal(page.facets?.total, 2)
   assert.equal(page.more, true)
-  const { marked } = markReaderRead({ scope: 'all', filter, through: page.counts!.through })
+  const { marked } = await markReaderRead({ scope: 'all', filter, through: page.counts!.through })
   assert.deepEqual(marked, [1, 2])
   assert.equal(story(3)?.seen, 0)
   assert.equal(story(4)?.seen, 0)

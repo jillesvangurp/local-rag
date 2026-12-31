@@ -339,6 +339,7 @@ kbd {
   letter-spacing: -0.15px;
 }
 .filters {
+  flex-wrap: wrap;
   justify-content: space-between;
   border-bottom: 1px solid var(--rule);
   margin-bottom: 26px;

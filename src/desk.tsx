@@ -12,7 +12,6 @@ import {
 import { type Card, type Library, type Filter, request, tool, age, storyAge } from './client.ts'
 import { SocialProfiles } from './profiles.tsx'
 import { RichText } from './controls.tsx'
-import type { ReaderScope, ReaderFilter } from '../server/reader.ts'
 import type * as Desk from '../server/desk.ts'
 import type { importOpml } from '../server/opml.ts'
 import type { healthReport, previewFeed } from '../server/library.ts'
@@ -30,8 +29,6 @@ export type Place = {
   page: string
   name?: string
   id?: number
-  scope?: ReaderScope
-  explore?: ReaderFilter
 }
 export type Nav = {
   open: (id: number) => void

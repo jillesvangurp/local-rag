@@ -180,7 +180,7 @@ test('recent news wins publisher slots before older leads, with editorial order 
   ])
   run("update stories set read_priority='lead', read_confidence=.95 where id in (2,3,4,6)")
   const ids = (page: Awaited<ReturnType<typeof browse>>) => page.stories.map((s) => s.id)
-  const news = { category: 'news' }
+  const news = { category: 'news' } as const
   const picks = ids(await browse(news))
   // The half-hour-old report leads. Inside the 1–3 hour window the
   // two-hour-old lead beats a newer report, which wins its source's slot.
@@ -228,7 +228,7 @@ test('a grouped report leaves room for a different story from a highlights-only 
 test('slower sections keep room for editorial picks without leading with weeks-old work', async () => {
   ingest(1, [entry('Latest report', 10), entry('Investigation', 480), entry('Archive', 2880)])
   run("update stories set read_priority='lead', read_confidence=.95 where id>1")
-  for (const category of ['article', 'video', 'podcast', 'opinion', 'social']) {
+  for (const category of ['article', 'video', 'podcast', 'opinion', 'social'] as const) {
     run('update sources set category=? where id=1', category)
     const picks = (await browse({ category })).stories
     assert.equal(picks[0].id, ['opinion', 'social'].includes(category) ? 1 : 2)

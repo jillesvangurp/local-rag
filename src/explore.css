@@ -400,9 +400,6 @@ dialog select.locale-filter {
   border-top: 1px solid var(--rule);
   padding-top: 7px;
 }
-.story-grid .feed-tail {
-  grid-column: 1/-1;
-}
 .dash-tools {
   margin-bottom: 20px;
 }

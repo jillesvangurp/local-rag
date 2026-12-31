@@ -259,9 +259,12 @@ test('typed tags separate keywords, source labels, publisher, language, locale a
     [3],
   )
   const filter = { tags: [label, publisher, language, locale, length], excludeTags: [keyword] }
-  const page = readerStream({ scope: 'all', limit: 1, filter })
+  const page = await readerStream({ scope: 'all', limit: 1, filter })
   assert.deepEqual(page.counts?.unread, { 1: 1 })
-  assert.deepEqual(markReaderRead({ scope: 'all', filter, through: page.counts!.through }).marked, [2])
+  assert.deepEqual(
+    (await markReaderRead({ scope: 'all', filter, through: page.counts!.through })).marked,
+    [2],
+  )
   assert.equal(story(1)?.seen, 0)
   assert.equal(story(3)?.seen, 0)
   assert.deepEqual(details(3).tagGroups.length, ['unknown'])

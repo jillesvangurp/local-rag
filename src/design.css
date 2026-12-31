@@ -333,14 +333,21 @@ dialog {
   margin-top: 8px;
   padding: 1px 5px 1px 10px;
 }
-.content > .tag-editor {
+.source-options > summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 550;
+  margin-bottom: 12px;
+}
+.source-options > .tag-editor {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   margin: 0 0 20px;
 }
-.content > .tag-editor form {
+.source-options > .tag-editor form {
   margin: 0;
 }
 .story-tags {

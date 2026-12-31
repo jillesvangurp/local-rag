@@ -118,8 +118,8 @@ app.post('/api/map-labels', async (req, res) => {
   const { mapLabels } = await import('./locations.ts')
   res.json(mapLabels(bounds))
 })
-app.post('/api/reader/mark-read', (req, res) => {
-  res.json(markReaderRead(markReaderOptions.parse(req.body)))
+app.post('/api/reader/mark-read', async (req, res) => {
+  res.json(await markReaderRead(markReaderOptions.parse(req.body)))
 })
 app.post('/api/tool/:name', async (req, res) => {
   const output = await execute(

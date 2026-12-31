@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { firstPage } from './browse-mode.ts'
+import { asReaderQuery, firstPage } from './browse-mode.ts'
 import { all } from './db.ts'
 import { generate } from './generate.ts'
 import { browse, card, savedQueries } from './rank.ts'
@@ -75,13 +75,14 @@ function evidence(stories: Card[]) {
   })
 }
 
-export async function briefQuery(id: number) {
+export async function briefQuery(id: number, reader = false) {
   const [saved] = savedQueries(id)
   if (!saved) throw Error('This saved query no longer exists.')
-  const { state, name } = saved
+  const { name } = saved
+  const state = reader ? asReaderQuery(saved.state) : saved.state
   const page =
     state.mode === 'reader'
-      ? readerStream(readerOptions.parse(state))
+      ? await readerStream(readerOptions.parse(state))
       : await firstPage(state.filter, browse)
   const { stories } = page
   const meta = { count: stories.length, fallback: 'fallback' in page && !!page.fallback }
@@ -94,7 +95,7 @@ export async function briefQuery(id: number) {
     prompt,
     {
       name,
-      search: state.mode === 'browse' ? state.filter.query || state.filter.topic : undefined,
+      search: state.filter.query || state.filter.topic,
       reports: evidence(stories),
     },
     1800,

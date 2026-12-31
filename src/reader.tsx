@@ -1,34 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft,
   ArrowUpRight,
   BookOpen,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
-  Folder,
-  FolderOpen,
   Keyboard,
-  List,
-  ListFilter,
   LoaderCircle,
   Mail,
-  Plus,
-  Settings2,
   Star,
 } from 'lucide-react'
 import { tagName, type Tag } from '../server/tag-types.ts'
 import type { readerStream, ReaderScope } from '../server/reader.ts'
 import { type Card, type Article, type Publisher, tool, storyAge } from './client.ts'
-import { groups } from './controls.tsx'
-import { Logo } from './panels.tsx'
 import { useLoad } from './desk.tsx'
 import { Player } from './article.tsx'
 import './reader.css'
 
-export type ReaderPage = ReturnType<typeof readerStream>
+export type ReaderPage = Awaited<ReturnType<typeof readerStream>>
 type StreamProps = {
-  rules: (source?: number, review?: boolean) => void
   scope: ReaderScope
   sources: Publisher[]
   counts: ReaderPage['counts']
@@ -38,6 +27,12 @@ type StreamProps = {
 const starFilter = (t: Tag) =>
   tagName(t) === 'starred' && (typeof t === 'string' || t.type === 'keyword')
 const starred = (item: Card) => item.tags.includes('starred')
+// Local read/star edits must affect every layout, including pages already fetched.
+export function matchesReaderFilters(item: Card, scope: ReaderScope, counts: ReaderPage['counts']) {
+  if (counts?.filter.hideRead && !item.unread) return false
+  if ((scope === 'starred' || counts?.filter.tags?.some(starFilter)) && !starred(item)) return false
+  return !counts?.filter.excludeTags?.some(starFilter) || !starred(item)
+}
 export function updateReaderCounts(counts: ReaderPage['counts'], old: Card, next: Card) {
   if (!counts) return
   const delta = Number(next.unread) - Number(old.unread)
@@ -50,12 +45,12 @@ export function updateReaderCounts(counts: ReaderPage['counts'], old: Card, next
   return { ...counts, unread, starredUnread }
 }
 export function readerScopeLabel(scope: ReaderScope, sources: Publisher[]) {
-  if (scope === 'all') return 'All items'
+  if (scope === 'all') return 'All stories'
   if (scope === 'starred') return 'Starred items'
   if (typeof scope === 'number') return sources.find((s) => s.id === scope)?.name ?? 'Subscription'
   return scope
 }
-function unreadCount(scope: ReaderScope, sources: Publisher[], counts: ReaderPage['counts']) {
+export function unreadCount(scope: ReaderScope, sources: Publisher[], counts: ReaderPage['counts']) {
   if (!counts) return 0
   if (scope === 'starred') return counts.starredUnread
   if (typeof scope === 'number') return counts.unread[scope] ?? 0
@@ -64,39 +59,7 @@ function unreadCount(scope: ReaderScope, sources: Publisher[], counts: ReaderPag
     0,
   )
 }
-export function ReaderTree({
-  savedQueries,
-  rules,
-  sources,
-  scope,
-  counts,
-  select,
-  exit,
-  enabled,
-  add,
-  manage,
-}: StreamProps & {
-  savedQueries: React.ReactNode
-  enabled: boolean
-  exit: () => void
-  add: () => void
-  manage: () => void
-}) {
-  const [folders, setFolders] = useState<string[]>(() =>
-    JSON.parse(localStorage.getItem('readerFolders') ?? '[]'),
-  )
-  const [search, setSearch] = useState('')
-  const query = search.trim().toLowerCase()
-  const matching = counts?.filter.hideRead ? counts.unread : counts?.matching
-  const visible = sources.filter(
-    (s) =>
-      (!matching || matching[s.id]) && [s.name, s.url, s.shelf].join(' ').toLowerCase().includes(query),
-  )
-  function toggle(folder: string) {
-    const next = folders.includes(folder) ? folders.filter((f) => f !== folder) : [...folders, folder]
-    setFolders(next)
-    localStorage.setItem('readerFolders', JSON.stringify(next))
-  }
+export function useReaderShortcuts(enabled: boolean) {
   const tree = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!enabled) return
@@ -112,15 +75,16 @@ export function ReaderTree({
       )
         return
       const shortcut = e.key.toLowerCase()
-      const links = Array.from(nav.querySelectorAll<HTMLButtonElement>('.gr-link'))
+      const links = Array.from(nav.querySelectorAll<HTMLButtonElement>('[data-scope]'))
       const active =
         links.find((button) => button === document.activeElement) ??
-        links.find((button) => button.hasAttribute('aria-current'))
+        links.find((button) => button.hasAttribute('aria-current')) ??
+        links[0]
       if (!active) return
       if (shortcut === 'n' || shortcut === 'p') {
         links[links.indexOf(active) + (shortcut === 'n' ? 1 : -1)]?.focus()
       } else if (shortcut === 'x') {
-        active.closest('.gr-folder')?.querySelector<HTMLButtonElement>('[aria-expanded]')?.click()
+        active.closest('.shelf')?.querySelector<HTMLButtonElement>('[aria-expanded]')?.click()
       } else if (shortcut === 'o') active.click()
       else return
       e.preventDefault()
@@ -128,81 +92,7 @@ export function ReaderTree({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [enabled])
-  function link(value: ReaderScope, icon: React.ReactNode, name = readerScopeLabel(value, sources)) {
-    const n = unreadCount(value, sources, counts)
-    return (
-      <button
-        className="gr-link"
-        title={name}
-        onClick={() => select(value)}
-        aria-current={scope === value ? 'page' : undefined}
-      >
-        {icon}
-        <span className={n ? 'gr-unread' : ''}>{name}</span>
-        {!!n && <b>({n})</b>}
-      </button>
-    )
-  }
-  return (
-    <nav ref={tree} className="gr-tree" aria-label="Reader subscriptions">
-      <button className="gr-exit" onClick={exit}>
-        <ArrowLeft /> Exit Reader
-      </button>
-      {link('all', <List />)}
-      {link('starred', <Star className="gr-gold" />)}
-      <button className="gr-exit" onClick={() => rules()}>
-        <ListFilter />
-        Rules
-      </button>
-      {savedQueries}
-      <div className="gr-heading">
-        Subscriptions
-        <button title="Add subscription" onClick={add}>
-          <Plus />
-        </button>
-        <button title="Manage sources" onClick={manage}>
-          <Settings2 />
-        </button>
-      </div>
-      <input
-        type="search"
-        aria-label="Find subscription"
-        placeholder="Find subscription"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-      {!visible.length && sources.length > 0 && <p>No matching subscriptions</p>}
-      {groups.map((folder) => {
-        const members = visible.filter((s) => s.shelf === folder)
-        if (!members.length) return null
-        const expanded = !!query || folders.includes(folder)
-        return (
-          <div key={folder}>
-            <div className="gr-folder">
-              <button
-                aria-label={'Toggle ' + folder + ' subscriptions'}
-                disabled={!!query}
-                aria-expanded={expanded}
-                onClick={() => toggle(folder)}
-              >
-                {expanded ? <ChevronDown /> : <ChevronRight />}
-              </button>
-              {link(folder, expanded ? <FolderOpen /> : <Folder />)}
-            </div>
-            {expanded && (
-              <div className="gr-feeds">
-                {members.map((s) => (
-                  <div key={s.id}>
-                    {link(s.id, <Logo id={s.id} kind={s.kind} name={s.name} />, s.name)}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      })}
-    </nav>
-  )
+  return tree
 }
 
 export const readerKeys = {
@@ -259,7 +149,7 @@ function InlineArticle({
       <div className="gr-actions">
         {!item.unread && <button onClick={mark}>Mark as unread</button>}
         <button onClick={open}>
-          <BookOpen /> Open in Local Rag
+          <BookOpen /> Open article view
         </button>
         <a href={item.url} target="_blank" rel="noreferrer">
           Original <ArrowUpRight />
@@ -270,8 +160,8 @@ function InlineArticle({
 }
 
 export function ReaderList({
-  briefButton,
-  rules,
+  visible,
+  title,
   sources,
   scope,
   counts,
@@ -287,7 +177,8 @@ export function ReaderList({
   open,
   help,
 }: StreamProps & {
-  briefButton?: React.ReactNode
+  visible: boolean
+  title: string
   stories: Card[]
   loading: boolean
   enabled: boolean
@@ -301,13 +192,8 @@ export function ReaderList({
 }) {
   const [selected, setSelected] = useState<number>()
   const [expanded, setExpanded] = useState<number>()
-  // Keep the open article in place while reading it with Hide read enabled.
-  const stories = loaded.filter((s) => {
-    if (s.id === expanded) return true
-    if (counts?.filter.hideRead && !s.unread) return false
-    if ((scope === 'starred' || counts?.filter.tags?.some(starFilter)) && !starred(s)) return false
-    return !counts?.filter.excludeTags?.some(starFilter) || !starred(s)
-  })
+  // The expanded item stays available until the reader closes it.
+  const stories = loaded.filter((s) => s.id === expanded || matchesReaderFilters(s, scope, counts))
   const jump = useRef(false)
   const index = stories.findIndex((s) => s.id === selected)
   const count = unreadCount(scope, sources, counts)
@@ -477,6 +363,7 @@ export function ReaderList({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  if (!visible && !expanded) return null
   return (
     <div className="gr-list">
       <div className="gr-bar">
@@ -488,7 +375,7 @@ export function ReaderList({
                 {count.toLocaleString()} {counts?.matching ? 'matching ' : ''}
                 {count === 1 ? 'item' : 'items'}
               </strong>{' '}
-              in <strong>{readerScopeLabel(scope, sources)}</strong> as read?
+              in <strong>{title}</strong> as read?
             </p>
             <button onClick={cancelMarkAll}>Cancel</button>
             <button
@@ -504,25 +391,21 @@ export function ReaderList({
           </div>
         ) : (
           <>
-            <h1>{readerScopeLabel(scope, sources)}</h1>
-            {!!count && <b>({count})</b>}
-            {briefButton}
-            <button
-              ref={markButton}
-              className="gr-mark-all"
-              title="Mark all as read (Shift+A)"
-              onClick={confirmMarkAll}
-              disabled={!count || loading || marking}
-            >
-              {marking ? 'Marking…' : 'Mark all as read'}
-            </button>
-            {typeof scope === 'number' && (
-              <button title="Rules" onClick={() => rules(scope)}>
-                <ListFilter />
-              </button>
+            {counts && (
+              <>
+                <b className="gr-count">{count.toLocaleString()} unread</b>
+                <button
+                  ref={markButton}
+                  className="gr-mark-all"
+                  title="Mark all as read (Shift+A)"
+                  onClick={confirmMarkAll}
+                  disabled={!count || loading || marking}
+                >
+                  {marking ? 'Marking…' : 'Mark all as read'}
+                </button>
+              </>
             )}
-            <span>Newest first</span>
-            <button title="Keyboard shortcuts (?)" onClick={help}>
+            <button className="gr-help" title="Keyboard shortcuts (?)" onClick={help}>
               <Keyboard />
             </button>
             <button title="Previous item (k)" disabled={index <= 0} onClick={() => step(-1)}>
@@ -552,6 +435,7 @@ export function ReaderList({
       {!loading &&
         stories.map((item) => {
           const isOpen = expanded === item.id
+          if (!visible && !isOpen) return null
           const preview = item.preview.startsWith(item.title)
             ? item.preview.slice(item.title.length)
             : item.preview

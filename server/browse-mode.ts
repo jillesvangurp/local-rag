@@ -1,4 +1,4 @@
-import type { Filter } from './rank.ts'
+import type { Filter, QueryState } from './rank.ts'
 
 // Keep the filter button and the server in agreement about implicit feed defaults.
 export function browseMode(f: Filter) {
@@ -7,6 +7,16 @@ export function browseMode(f: Filter) {
   const currentOnly = !f.resume && (f.unread || feed || (view === 'media' && !f.query && !f.source))
   const hideRead = currentOnly ? f.unread || f.hideRead !== false : !!f.hideRead
   return { feed, currentOnly, hideRead }
+}
+
+// Reader owns ordering and pagination. A saved source or folder selects its tree entry.
+export function asReaderQuery(state: QueryState): Extract<QueryState, { mode: 'reader' }> {
+  if (state.mode === 'reader') return state
+  const { source, shelf, unread, oldest, latest, aggregate, limit, offset, ...filter } = state.filter
+  if (browseMode(state.filter).hideRead) filter.hideRead = true
+  if (filter.view === 'all') delete filter.view
+  if (filter.minPriority === 1) delete filter.minPriority
+  return { mode: 'reader', scope: source ?? shelf ?? 'all', filter }
 }
 
 export function hasStoryFilters(filter: Filter) {

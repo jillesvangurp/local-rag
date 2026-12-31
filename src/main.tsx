@@ -1,7 +1,7 @@
 import { savedPublication } from '../server/publication-range.ts'
 import type { Tag, TypedTag } from '../server/tag-types.ts'
 import type { ReaderScope, markReaderRead } from '../server/reader.ts'
-import { browseMode, firstPage, hasStoryFilters } from '../server/browse-mode.ts'
+import { asReaderQuery, browseMode, firstPage, hasStoryFilters } from '../server/browse-mode.ts'
 import { Rules, type OpenRules } from './rules.tsx'
 import {
   SavedQueries,
@@ -15,7 +15,9 @@ import { StoryExplorer } from './explorer.tsx'
 import { Areas, NewsFilters, NewspaperPage, SocialPosts, useNewspaper } from './news.tsx'
 import { DiscoverSources } from './discover.tsx'
 import {
-  readerName,
+  readerDestination,
+  type Layout,
+  preferredLayout,
   pushEntry,
   readEntry,
   replaceEntry,
@@ -25,7 +27,7 @@ import {
 import { SharedLinks } from './shared.tsx'
 import { DeskPage, pages, ExtraFilters, DiscoverMore, type Nav, type Place } from './desk.tsx'
 import { ArticleExtras, Player, clock } from './article.tsx'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ListFilter,
@@ -49,7 +51,7 @@ import {
   ThumbsDown,
   RefreshCw,
   Rows3,
-  Rss,
+  List,
   LayoutList,
   LayoutGrid,
   Activity,
@@ -74,7 +76,15 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/source-serif-4'
 import './style.css'
 import './design.css'
-import { ReaderTree, ReaderList, readerKeys, updateReaderCounts, type ReaderPage } from './reader.tsx'
+import {
+  useReaderShortcuts,
+  ReaderList,
+  readerKeys,
+  unreadCount,
+  matchesReaderFilters,
+  updateReaderCounts,
+  type ReaderPage,
+} from './reader.tsx'
 import {
   groups,
   Theme,
@@ -194,17 +204,42 @@ function storyTags(s: Card, compact: boolean): TypedTag[] {
     result.push({ type: 'keyword', value: name })
   return result
 }
-const streamKey = (place?: Place) =>
-  place?.page === readerName ? JSON.stringify([place.scope, place.explore ?? {}]) : undefined
+// The query determines ordering and pagination. All layouts share its results.
+function readerQuery({ filter, place, starred }: Destination) {
+  if (place || filter.view !== 'all' || filter.oldest) return
+  const query = asReaderQuery({ mode: 'browse', filter })
+  if (starred) query.scope = 'starred'
+  return query
+}
 function App() {
   const [entry, setEntry] = useState(readEntry)
   const { filter, place, story } = entry
-  const readerScope = place?.page === readerName ? (place.scope ?? 'all') : undefined
-  const readerMode = readerScope !== undefined
-  const browseFilter = readerMode ? undefined : filter
-  const readerKey = streamKey(place)
-  const selectStream = (scope: ReaderScope) =>
-    visit({ page: readerName, scope, explore: place?.explore })
+  const [layout, setLayout] = useState(preferredLayout)
+  const stream = readerQuery(entry)
+  const readerScope = entry.starred ? 'starred' : (filter.source ?? filter.shelf ?? 'all')
+  const readerMode = !place && layout === 'reader'
+  const chronologicalList = !!stream
+  const browseFilter = useMemo(() => {
+    if (chronologicalList) return
+    const f = entry.starred
+      ? changeTag(filter, { type: 'keyword', value: 'starred' }, 'include')
+      : filter
+    return f.hideRead && (f.source || f.shelf) && !f.resume ? { ...f, unread: true } : f
+  }, [chronologicalList, entry.starred, filter])
+  const readerKey = JSON.stringify(stream)
+  function selectStream(scope: ReaderScope) {
+    // All stories leaves a search or topic. Moving between sources keeps Explore filters.
+    if (
+      scope === 'all' &&
+      (readerScope === 'all' || filter.query || filter.topic || filter.thread || place)
+    )
+      return go({ view: 'all' })
+    const applied =
+      !place && filter.view === 'all'
+        ? asReaderQuery({ mode: 'browse', filter }).filter
+        : { minPriority: filter.minPriority }
+    navigate(readerDestination(scope, applied))
+  }
   useReaderScroll(entry)
   const tail = useRef<HTMLDivElement>(null)
   const [lib, library] = useState<Library>()
@@ -219,6 +254,7 @@ function App() {
   const [latestStory, setLatestStory] = useState<number>()
   const [feedRevision, refreshViews] = useState(0)
   const [loading, busy] = useState(true)
+  const showReader = readerMode && (loading || !!lib?.total)
   const [marking, setMarking] = useState(false)
   const [paging, setPaging] = useState<'idle' | 'loading' | 'error'>('idle')
   const [msg, toast] = useState('')
@@ -232,18 +268,29 @@ function App() {
     popup('rules')
   }
   const [url, setUrl] = useState('')
-  const [expanded, expand] = useState<string[]>([])
+  const [expanded, expand] = useState<string[]>(() =>
+    JSON.parse(localStorage.getItem('readerFolders') ?? '[]'),
+  )
+  function toggleGroup(group: string) {
+    const next = expanded.includes(group) ? expanded.filter((g) => g !== group) : [...expanded, group]
+    expand(next)
+    localStorage.setItem('readerFolders', JSON.stringify(next))
+  }
+  const sidebar = useReaderShortcuts(readerMode && !story && !dialog && !chat)
   const [sourceQuery, findSource] = useState('')
   const [side, toggle] = useState(false)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [current, focusStory] = useState<Card>()
   const [article, read] = useState<Article>()
   const [refreshing, spin] = useState(false)
-  const [dense, layout] = useState(localStorage.getItem('view') === 'compact')
-  const [cards, setCards] = useState(localStorage.getItem('allCards') === 'true')
-  const allStories = !place && filter.view === 'all' && !filter.query && !filter.source && !filter.shelf
-  const grid = allStories && cards
-  const compact = dense && !grid
+  const allStories =
+    !place && !entry.starred && filter.view === 'all' && !filter.query && !filter.source && !filter.shelf
+  const grid = layout === 'grid'
+  const compact = layout === 'compact'
+  function switchLayout(next: Layout) {
+    localStorage.setItem('storyLayout', next)
+    setLayout(next)
+  }
   const [revision, reload] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const navigationVersion = useRef(0)
@@ -255,17 +302,21 @@ function App() {
   const discovering = place?.page === 'Discover'
   const [mapStories, mapOrder] = useState<{ id: number }[]>([])
   const manageAreas = () => popup('areas')
-  const currentQuery: Query | undefined = readerMode
-    ? { mode: 'reader', scope: readerScope, filter: place?.explore ?? {} }
-    : !place
-      ? { mode: 'browse', filter }
+  const currentQuery: Query | undefined = stream
+    ? { ...stream }
+    : !place && browseFilter
+      ? { mode: 'browse', filter: browseFilter }
       : undefined
   if (currentQuery && page.facets)
     currentQuery.filter = savedPublication(currentQuery.filter, page.facets.now)
   const currentKey = currentQuery && queryKey(currentQuery)
-  const activeQuery = currentKey
-    ? lib?.savedQueries.find((q) => queryKey(q.state) === currentKey)
-    : undefined
+  const openedQuery = stream && lib?.savedQueries.find((q) => q.id === entry.queryId)
+  const activeQuery =
+    openedQuery && queryKey(asReaderQuery(openedQuery.state)) === currentKey
+      ? openedQuery
+      : currentKey
+        ? lib?.savedQueries.find((q) => queryKey(q.state) === currentKey)
+        : undefined
   const dialogQuery =
     dialog === 'savedQuery' || dialog === 'queryBrief'
       ? lib?.savedQueries.find((q) => q.id === Number(url))
@@ -283,19 +334,25 @@ function App() {
   const title =
     place?.page ||
     activeQuery?.name ||
-    (filter.query
-      ? 'Search results'
-      : filter.area ||
-        filter.topic ||
-        selected?.name ||
-        filter.shelf ||
-        (filter.view ? viewNames[filter.view] : 'Stories'))
+    (entry.starred && 'Starred items') ||
+    selected?.name ||
+    filter.shelf ||
+    (filter.query ? 'Search results' : filter.area || filter.topic || viewNames[filter.view ?? 'all'])
   const issue = useNewspaper(paper, filter.minPriority, lib?.areas)
-  const sequence = mapping ? mapStories : paper ? issue.stories : page.stories
+  const stories = page.counts
+    ? page.stories.filter((s) => matchesReaderFilters(s, readerScope, page.counts))
+    : page.stories
+  const sequence = mapping ? mapStories : paper ? issue.stories : stories
   const index = sequence.findIndex((s) => s.id === current?.id)
   const update = () => reload((r) => r + 1)
   function display(next: typeof entry, card?: Card) {
     navigationVersion.current++
+    const nextStream = readerQuery(next)
+    if (
+      !next.place &&
+      (JSON.stringify(nextStream) !== readerKey || (!nextStream && next.filter !== filter))
+    )
+      busy(true)
     setEntry(next)
     read((old) => (old?.id === next.story ? old : undefined))
     focusStory((old) => card ?? (old?.id === next.story ? old : undefined))
@@ -308,18 +365,13 @@ function App() {
   useEffect(() => {
     function restore() {
       const next = readEntry()
-      if (!next.place && !next.story) busy(true)
-      if (next.place?.page === readerName && streamKey(next.place) !== readerKey) busy(true)
       display(next)
     }
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
-  }, [readerKey])
+  }, [readerKey, filter])
   function navigate(to: Destination, card?: Card) {
     const next = pushEntry(entry, to)
-    if (next !== entry && !next.place && !next.story && (next.filter !== filter || readerMode))
-      busy(true)
-    if (next.place?.page === readerName && streamKey(next.place) !== readerKey) busy(true)
     display(next, card)
     if (next === entry) window.scrollTo(0, 0)
   }
@@ -336,10 +388,13 @@ function App() {
     },
     follow: (url) => popup('follow', url),
   }
-  function go(f: Filter) {
+  function refine(f: Filter) {
+    go(f, entry.starred)
+  }
+  function go(f: Filter, starred?: boolean) {
     const minimum = f.minPriority ?? filter.minPriority ?? 1
     localStorage.setItem('minimum', String(minimum))
-    navigate({ filter: { ...f, minPriority: minimum } })
+    navigate({ filter: { ...f, minPriority: minimum }, starred })
   }
   function filterBy(tag: Tag, exclude = false) {
     const base = current
@@ -365,7 +420,7 @@ function App() {
     setPaging('idle')
     const first = browseFilter
       ? firstPage(browseFilter, (f) => tool<Page>('browse', { ...f, aggregate: f.view !== 'history' }))
-      : tool<ReaderPage>('reader_stream', { scope: readerScope, filter: place?.explore })
+      : tool<ReaderPage>('reader_stream', { scope: readerScope, filter: stream?.filter })
     Promise.all([tool<Library>('library', { limit: 5000 }), first])
       .then(([l, p]) => {
         if (active) {
@@ -389,16 +444,7 @@ function App() {
   }, [browseFilter, readerKey, revision])
   const pagingFailed = paging === 'error'
   useEffect(() => {
-    if (
-      (place && !readerMode) ||
-      story ||
-      loading ||
-      marking ||
-      pagingFailed ||
-      !page.more ||
-      !tail.current
-    )
-      return
+    if (place || story || loading || marking || pagingFailed || !page.more || !tail.current) return
     let active = true
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -407,14 +453,14 @@ function App() {
         setPaging('loading')
         const last = page.stories.at(-1)
         const load =
-          readerMode && last
+          stream && last
             ? tool<ReaderPage>('reader_stream', {
                 scope: readerScope,
                 filter: page.counts?.filter,
                 through: page.counts?.through,
                 before: { published: last.published, id: last.id },
               })
-            : tool<Page>('browse', { ...(page.fallback ?? filter), offset: page.offset })
+            : tool<Page>('browse', { ...(page.fallback ?? browseFilter), offset: page.offset })
         load
           .then((next) => {
             if (!active) return
@@ -442,7 +488,8 @@ function App() {
       observer.disconnect()
     }
   }, [
-    filter,
+    browseFilter,
+    readerKey,
     revision,
     place,
     story,
@@ -477,7 +524,7 @@ function App() {
         searchRef.current?.focus()
       }
       if (e.key === '?') popup('keys')
-      if (place) return
+      if (place || (readerMode && !story)) return
       if (current && e.key === 'u') void act(current, 'unread')
       if (current && e.key === 'l') void act(current, 'like', true)
       if (current && e.key === 'o') window.open(current.url, '_blank', 'noopener,noreferrer')
@@ -527,8 +574,7 @@ function App() {
       if (dialog !== 'sources') modal('')
       if (name === 'follow') {
         toast('Following ' + res.name + ' · ' + res.added + ' stories')
-        if (readerMode) selectStream('all')
-        else go({ view: 'all' })
+        go({ view: 'all' })
       } else toast('Library updated')
       if (name === 'topic' && filter.topic) go({ view: 'all' })
       if (paper && name === 'edit_source' && ('newsSection' in args || 'shelf' in args)) issue.reload()
@@ -544,7 +590,7 @@ function App() {
     warn('')
     try {
       await Promise.all(pending)
-      const result = await request<ReturnType<typeof markReaderRead>>('reader/mark-read', {
+      const result = await request<Awaited<ReturnType<typeof markReaderRead>>>('reader/mark-read', {
         scope: readerScope,
         through: page.counts.through,
         filter: page.counts.filter,
@@ -634,7 +680,7 @@ function App() {
         article?.related.find((s) => s.id === id) ||
         (await tool<Card>('article', { id, preview: true }))
       if (request !== navigationVersion.current) return
-      navigate({ filter, place, story: id }, s)
+      navigate({ filter, place, story: id, starred: entry.starred, queryId: entry.queryId }, s)
       if (!s.read) void act(s, 'read', true)
     } catch (e) {
       if (request === navigationVersion.current) warn((e as Error).message)
@@ -644,7 +690,7 @@ function App() {
     if (entry.depth && entry.depth < history.length) history.go(-entry.depth)
     // The browser may have evicted the list during a long reading session.
     else {
-      display(replaceEntry({ filter, place, depth: 0, scroll: 0 }))
+      display(replaceEntry({ ...entry, story: undefined, depth: 0, scroll: 0 }))
       update()
     }
   }
@@ -784,35 +830,58 @@ function App() {
         queries={lib.savedQueries}
         active={activeQuery?.id}
         edit={(id) => popup('savedQuery', String(id))}
-        open={(query) => {
+        open={(state, id) => {
+          const query =
+            state.mode === 'browse' && state.filter.view === 'all' && !state.filter.oldest
+              ? asReaderQuery(state)
+              : state
           // Reopening the active query also refreshes its rolling time window.
           if (query.filter.publicationRange || query.filter.publishedHours) update()
           if (query.mode === 'reader')
-            visit({ page: readerName, scope: query.scope, explore: query.filter })
+            navigate({ ...readerDestination(query.scope, query.filter), queryId: id })
           else if (query.filter.minPriority === undefined) navigate({ filter: query.filter })
           else go(query.filter)
         }}
       />
     )
-    function standardNav() {
+    const counts = stream ? page.counts : undefined
+    const matching = counts?.filter.hideRead ? counts.unread : counts?.matching
+    const sources = lib?.sources ?? []
+    const allUnread = unreadCount('all', sources, counts)
+    const matchingSources = sources.filter((s) => !matching || matching[s.id])
+    function scopeLink(scope: ReaderScope) {
+      return {
+        'data-scope': scope,
+        onClick: () => selectStream(scope),
+        'aria-current': !place && !activeQuery && readerScope === scope ? ('page' as const) : undefined,
+      }
+    }
+    function storyNavigation() {
       return (
-        <nav>
+        <nav ref={sidebar}>
           <button
+            {...scopeLink('all')}
+            aria-label="All stories"
             className={
               allStories && !activeQuery && !filter.area && !filter.topic && !filter.thread
                 ? 'active'
                 : ''
             }
-            onClick={() => go({ view: 'all' })}
           >
             <Layers /> All stories
+            {!!allUnread && <small>{allUnread}</small>}
+          </button>
+          <button
+            {...scopeLink('starred')}
+            aria-label="Starred items"
+            className={entry.starred ? 'active' : ''}
+          >
+            <Star /> Starred items
+            {!!counts?.starredUnread && <small>{counts.starredUnread}</small>}
           </button>
           <button className={mapping ? 'active' : ''} onClick={() => visit({ page: 'News Map' })}>
             <MapIcon />
             News Map
-          </button>
-          <button onClick={() => selectStream('all')}>
-            <Rss /> {readerName}
           </button>
           {savedQueries}
           <button
@@ -905,8 +974,9 @@ function App() {
               </button>
             )}
           </div>
+          {sources.length > 0 && !matchingSources.length && <p>No matching sources</p>}
           {groups.map((group, i) => {
-            const sources = lib?.sources.filter((s) => s.shelf === group) ?? []
+            const sources = matchingSources.filter((s) => s.shelf === group)
             const members = sources.filter((s) =>
               [s.name, s.kind, s.url, s.locale, ...s.tags]
                 .join(' ')
@@ -917,27 +987,22 @@ function App() {
             const Icon = [Newspaper, BookOpen, Clapperboard, MessagesSquare, Globe2][i]
             if (!members.length) return null
             // Searching the sidebar narrows the source list, but the group still opens the full shelf.
-            const unread = sources.reduce(
-              (sum, s) =>
-                sum + (s.priority >= (filter.minPriority ?? 1) ? (s.shelfUnread ?? s.unread) : 0),
-              0,
-            )
+            const unread = counts
+              ? unreadCount(group, sources, counts)
+              : sources.reduce(
+                  (sum, s) =>
+                    sum + (s.priority >= (filter.minPriority ?? 1) ? (s.shelfUnread ?? s.unread) : 0),
+                  0,
+                )
             return (
               <div key={group} className="shelf">
                 <div
                   className={filter.shelf === group || selected?.shelf === group ? 'selected-group' : ''}
                 >
                   <button
+                    {...scopeLink(group)}
                     className="group-link"
                     title={`Browse ${group} · ${unread} unread · ${sources.length} ${sources.length === 1 ? 'source' : 'sources'}`}
-                    onClick={() =>
-                      go({
-                        shelf: group,
-                        view: 'all',
-                        unread: true,
-                        category: group === 'News' ? 'news' : undefined,
-                      })
-                    }
                   >
                     <Icon />
                     {group}
@@ -946,9 +1011,8 @@ function App() {
                   <button
                     aria-expanded={expandedGroup}
                     aria-label={'Toggle ' + group + ' sources'}
-                    onClick={() =>
-                      expand(expandedGroup ? expanded.filter((g) => g !== group) : [...expanded, group])
-                    }
+                    disabled={!!sourceQuery}
+                    onClick={() => toggleGroup(group)}
                   >
                     <ChevronDown />
                   </button>
@@ -957,13 +1021,13 @@ function App() {
                   members.map((s) => (
                     <button
                       key={s.id}
+                      {...scopeLink(s.id)}
                       className={selected?.id === s.id ? 'active' : ''}
-                      onClick={() => go({ source: s.id, view: 'all', unread: true })}
                       title={s.name}
                     >
                       <Logo id={s.id} name={s.name} kind={s.kind} />
-                      <span>{s.name}</span>
-                      <small>{s.error ? '!' : s.unread || ''}</small>
+                      <span className={counts?.unread[s.id] ? 'gr-unread' : ''}>{s.name}</span>
+                      <small>{s.error ? '!' : (counts ? counts.unread[s.id] : s.unread) || ''}</small>
                     </button>
                   ))}
               </div>
@@ -985,25 +1049,7 @@ function App() {
           </button>
           <Theme />
         </div>
-        {readerMode && !story ? (
-          <ReaderTree
-            savedQueries={savedQueries}
-            sources={lib?.sources ?? []}
-            counts={page.counts}
-            scope={readerScope}
-            select={selectStream}
-            enabled={!chat && !dialog}
-            exit={() => {
-              if (entry.readerDepth && entry.readerDepth < history.length) history.go(-entry.readerDepth)
-              else navigate({ filter })
-            }}
-            rules={openRules}
-            manage={() => popup('sources')}
-            add={() => popup('follow')}
-          />
-        ) : (
-          standardNav()
-        )}
+        {storyNavigation()}
         <button className="settings" onClick={() => popup('settings')}>
           <Settings />
           Settings
@@ -1185,7 +1231,7 @@ function App() {
           {!error && <LoaderCircle className="spin" />}
         </div>
       )
-    if (mapping || readerMode) return null
+    if (mapping) return null
     if (place?.page === 'Sync dashboard')
       return (
         <Suspense fallback={<LoaderCircle className="spin" />}>
@@ -1247,59 +1293,58 @@ function App() {
             </button>
           )}
         </div>
-        {selected && <DiscoverMore nav={navigation} source={selected.id} />}
         {selected && (
-          <SourceRefresh
-            change={change}
-            source={selected}
-            key={selected.id}
-            refreshing={refreshing}
-            reload={update}
-          />
-        )}
-        {selected && (
-          <div className="inline wrap sourcefilter">
-            <button onClick={() => popup('sources', selected.name)}>Manage</button>
-            <button onClick={() => openRules(selected.id)}>
-              <ListFilter />
-              Rules{selected.ruleCount ? ' (' + selected.ruleCount + ')' : ''}
-            </button>
-            <button onClick={() => openRules(selected.id, true)}>
-              <Sparkles />
-              Review rules with AI
-            </button>
-            <SourceGroup source={selected} change={change} />
-            <Priority source={selected} key={selected.id} change={change} />
-          </div>
-        )}
-        {!!selected?.articleTags.length && (
-          <div className="tagline source-topics">
-            <small>From articles</small>
-            {selected.articleTags.map(({ name, count }) => (
-              <button
-                key={name}
-                className="token"
-                data-tag="keyword"
-                title={'Show all matching articles from ' + selected.name}
-                onClick={() =>
-                  go({ source: selected.id, view: 'all', tags: [{ type: 'keyword', value: name }] })
-                }
-              >
-                #{name} · {count}
+          <details className="source-options" key={selected.id}>
+            <summary>Source settings &amp; tags</summary>
+            <DiscoverMore nav={navigation} source={selected.id} />
+            <SourceRefresh
+              change={change}
+              source={selected}
+              key={selected.id}
+              refreshing={refreshing}
+              reload={update}
+            />
+            <div className="inline wrap sourcefilter">
+              <button onClick={() => popup('sources', selected.name)}>Manage</button>
+              <button onClick={() => openRules(selected.id)}>
+                <ListFilter />
+                Rules{selected.ruleCount ? ' (' + selected.ruleCount + ')' : ''}
               </button>
-            ))}
-          </div>
-        )}
-        {selected && (
-          <TagEditor
-            key={'source' + selected.id}
-            target="source"
-            id={selected.id}
-            tags={selected.manualTags}
-            negated={selected.negatedTags}
-            onChange={update}
-            filterBy={filterBy}
-          />
+              <button onClick={() => openRules(selected.id, true)}>
+                <Sparkles />
+                Review rules with AI
+              </button>
+              <SourceGroup source={selected} change={change} />
+              <Priority source={selected} key={selected.id} change={change} />
+            </div>
+            {!!selected.articleTags.length && (
+              <div className="tagline source-topics">
+                <small>From articles</small>
+                {selected.articleTags.map(({ name, count }) => (
+                  <button
+                    key={name}
+                    className="token"
+                    data-tag="keyword"
+                    title={'Show all matching articles from ' + selected.name}
+                    onClick={() =>
+                      go({ source: selected.id, view: 'all', tags: [{ type: 'keyword', value: name }] })
+                    }
+                  >
+                    #{name} · {count}
+                  </button>
+                ))}
+              </div>
+            )}
+            <TagEditor
+              key={'source' + selected.id}
+              target="source"
+              id={selected.id}
+              tags={selected.manualTags}
+              negated={selected.negatedTags}
+              onChange={update}
+              filterBy={filterBy}
+            />
+          </details>
         )}
         <div className="filters">
           <div className="tabs">
@@ -1311,7 +1356,12 @@ function App() {
                   aria-pressed={(filter.category || '') === key}
                   className={(filter.category || '') === key ? 'chosen' : ''}
                   onClick={() =>
-                    go({ ...filter, category: key || undefined, section: undefined, area: undefined })
+                    refine({
+                      ...filter,
+                      category: (key || undefined) as Filter['category'],
+                      section: undefined,
+                      area: undefined,
+                    })
                   }
                 >
                   {Icon && <Icon />}
@@ -1336,7 +1386,7 @@ function App() {
                 <select
                   aria-label="Minimum source priority"
                   value={filter.minPriority || 1}
-                  onChange={(e) => go({ ...filter, minPriority: +e.target.value })}
+                  onChange={(e) => refine({ ...filter, minPriority: +e.target.value })}
                 >
                   <option value="1">All source priorities</option>
                   <option value="2">2 and up</option>
@@ -1356,7 +1406,7 @@ function App() {
                   aria-label="Sort stories"
                   value={order}
                   onChange={(e) =>
-                    go({
+                    refine({
                       ...filter,
                       latest: e.target.value === 'latest',
                       oldest: e.target.value === 'oldest',
@@ -1369,56 +1419,38 @@ function App() {
                 </select>
               </label>
             )}
-            <div className="switch">
-              <button
-                title={allStories ? 'List view' : 'Story view'}
-                className={!compact && !grid ? 'chosen' : ''}
-                onClick={() => {
-                  if (allStories) {
-                    setCards(false)
-                    localStorage.setItem('allCards', 'false')
-                  }
-                  layout(false)
-                  localStorage.setItem('view', 'full')
-                }}
-              >
-                <LayoutList />
-              </button>
-              <button
-                title="Compact view"
-                className={compact ? 'chosen' : ''}
-                onClick={() => {
-                  if (allStories) {
-                    setCards(false)
-                    localStorage.setItem('allCards', 'false')
-                  }
-                  layout(true)
-                  localStorage.setItem('view', 'compact')
-                }}
-              >
-                <Rows3 />
-              </button>
-              {allStories && (
-                <button
-                  title="Grid view"
-                  aria-pressed={grid}
-                  className={grid ? 'chosen' : ''}
-                  onClick={() => {
-                    setCards(true)
-                    localStorage.setItem('allCards', 'true')
-                  }}
-                >
-                  <LayoutGrid />
-                </button>
-              )}
+            <div className="switch" role="group" aria-label="Story layout">
+              {(
+                [
+                  ['reader', 'Reader view', List],
+                  ['full', 'Story view', LayoutList],
+                  ['compact', 'Compact view', Rows3],
+                  ['grid', 'Grid view', LayoutGrid],
+                ] as const
+              ).map(([value, name, Icon]) => {
+                const chosen = value === layout
+                return (
+                  <button
+                    key={value}
+                    title={name}
+                    aria-label={name}
+                    aria-pressed={chosen}
+                    className={chosen ? 'chosen' : ''}
+                    onClick={() => switchLayout(value)}
+                  >
+                    <Icon />
+                  </button>
+                )
+              })}
             </div>
           </div>
         </div>
         {lib && filter.category === 'news' && (
-          <NewsFilters areas={lib.areas} filter={filter} go={go} manage={manageAreas} />
+          <NewsFilters areas={lib.areas} filter={filter} go={refine} manage={manageAreas} />
         )}
         {filter.view !== 'history' ? (
           <StoryExplorer
+            archive={filter.view === 'all'}
             saveQuery={saveQuery}
             library={lib}
             exploreAll={
@@ -1428,7 +1460,7 @@ function App() {
             }
             facets={page.facets}
             filter={filter}
-            go={go}
+            go={refine}
             loading={loading}
           />
         ) : (
@@ -1450,17 +1482,17 @@ function App() {
                 filter={filter}
                 library={lib}
                 tags={lib.tagCounts}
-                go={go}
+                go={refine}
               />
             </>
           )
         )}
-        <ExtraFilters key={JSON.stringify(filter)} filter={filter} go={go} />
-        {loading ? (
+        <ExtraFilters key={JSON.stringify(filter)} filter={filter} go={refine} />
+        {showReader ? null : loading ? (
           <div className="empty">
             <LoaderCircle className="spin" />
           </div>
-        ) : !page.stories.length ? (
+        ) : !stories.length ? (
           <div className="empty">
             <BookOpen size={36} />
             <h2>
@@ -1531,8 +1563,8 @@ function App() {
                 )}
               </div>
             )}
-            {page.stories.map((s, i) => {
-              const row = storyRow(s, home && !compact && i === 0 && s.image)
+            {stories.map((s, i) => {
+              const row = storyRow(s, home && !compact && !grid && i === 0 && s.image)
               return s.posts.length ? (
                 <div key={s.id}>
                   {row}
@@ -1542,7 +1574,6 @@ function App() {
                 row
               )
             })}
-            {feedTail}
           </div>
         )}
       </>
@@ -1552,7 +1583,7 @@ function App() {
     <>
       {side && <div className="scrim" onClick={() => toggle(false)} />}
       {leftNav()}
-      <main className={readerMode && !story ? 'classic-mode' : ''}>
+      <main className={!place && !story ? 'story-list' : ''}>
         <div className="top">
           <button className="mobile icon" title="Menu" onClick={() => toggle(true)}>
             <Menu />
@@ -1636,43 +1667,31 @@ function App() {
               </Suspense>
             </div>
           )}
-          {readerMode && (
-            <div hidden={!!story}>
-              <StoryExplorer
-                saveQuery={saveQuery}
-                library={lib}
-                exploreAll={
-                  readerScope === 'all' ? undefined : () => visit({ page: readerName, scope: 'all' })
-                }
-                reader
-                facets={page.facets}
-                filter={place?.explore ?? {}}
-                loading={loading}
-                go={(explore) => visit({ page: readerName, scope: readerScope, explore })}
-              />
+          {content()}
+          {!place && (loading || !!lib?.total) && (
+            <div hidden={!!story || !readerMode}>
               <ReaderList
-                key={readerKey}
-                briefButton={briefButton}
+                key={readerKey ?? JSON.stringify(filter)}
+                visible={readerMode}
+                title={title}
                 scope={readerScope}
                 sources={lib?.sources ?? []}
                 counts={page.counts}
                 stories={page.stories}
                 loading={loading}
-                enabled={!story && !dialog && !chat && !side}
+                enabled={readerMode && !story && !dialog && !chat && !side}
                 open={open}
                 select={selectStream}
                 change={updateCard}
                 refreshCharts={({ counts, facets }) => show((p) => ({ ...p, counts, facets }))}
-                rules={openRules}
                 markAll={markAll}
                 marking={marking}
                 warn={warn}
                 help={() => popup('keys')}
               />
-              {!loading && feedTail}
             </div>
           )}
-          {content()}
+          {!place && !story && !loading && feedTail}
         </div>
       </main>
       <Chat
@@ -1762,7 +1781,7 @@ function App() {
               }}
             />
           )}
-          {dialog === 'queryBrief' && <QueryBriefing key={url} id={Number(url)} />}
+          {dialog === 'queryBrief' && <QueryBriefing key={url} id={Number(url)} reader={!!stream} />}
           {dialog === 'savedQuery' && lib && (
             <QueryForm
               saved={dialogQuery}

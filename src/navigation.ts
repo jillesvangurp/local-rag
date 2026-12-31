@@ -1,16 +1,57 @@
 import { useLayoutEffect } from 'react'
 import type { Filter } from './client.ts'
+import type { ReaderScope, ReaderFilter } from '../server/reader.ts'
 import type { Place } from './desk.tsx'
 
-export const readerName = 'Rag Reader'
-export type Destination = { filter: Filter; place?: Place; story?: number }
-type Entry = Destination & { depth: number; scroll: number; readerDepth?: number }
+export type Layout = 'reader' | 'full' | 'compact' | 'grid'
+export type Destination = {
+  filter: Filter
+  place?: Place
+  story?: number
+  starred?: boolean
+  queryId?: number
+}
+type Entry = Destination & { depth: number; scroll: number }
+
+export function preferredLayout(): Layout {
+  const previous = history.state?.reader
+  if (
+    previous?.place?.page === 'Rag Reader' ||
+    previous?.place?.page === 'Google Reader' ||
+    (!previous && location.hash === '#reader')
+  )
+    return 'reader'
+  const view = localStorage.getItem('storyLayout')
+  if (view === 'full' || view === 'compact' || view === 'grid' || view === 'reader') return view
+  // Existing list users get Reader. Keep explicit grid and compact preferences.
+  if (localStorage.getItem('allCards') === 'true') return 'grid'
+  return localStorage.getItem('view') === 'compact' ? 'compact' : 'reader'
+}
+
+export function readerDestination(scope: ReaderScope, filter: ReaderFilter): Destination {
+  return {
+    starred: scope === 'starred' || undefined,
+    filter: {
+      view: 'all',
+      ...filter,
+      source: typeof scope === 'number' ? scope : undefined,
+      shelf: typeof scope === 'string' && scope !== 'all' && scope !== 'starred' ? scope : undefined,
+    },
+  }
+}
 
 export function readEntry(): Entry {
-  const entry: Entry | undefined = history.state?.reader
-  if (entry) {
-    if (entry.place?.page === 'Google Reader')
-      return { ...entry, place: { ...entry.place, page: readerName } }
+  const previous = history.state?.reader
+  if (previous) {
+    const entry: Entry = previous
+    const legacy = previous.place
+    if (legacy?.page === 'Google Reader' || legacy?.page === 'Rag Reader')
+      return {
+        ...entry,
+        ...readerDestination(legacy.scope ?? 'all', legacy.explore ?? {}),
+        place: undefined,
+        queryId: legacy.id,
+      }
     // Older tabs can restore a retired view on reload or Back.
     const view = String(entry.filter.view)
     if (['queue', 'saved', 'skipped'].includes(view)) {
@@ -24,7 +65,7 @@ export function readEntry(): Entry {
   let place: Place | undefined
   if (location.hash === '#sync') place = { page: 'Sync dashboard' }
   if (location.hash === '#news-map') place = { page: 'News Map' }
-  if (location.hash === '#reader') place = { page: readerName, scope: 'all' }
+  if (location.hash === '#reader') return { filter: { view: 'all' }, depth: 0, scroll: 0 }
   if (location.hash === '#shared') place = { page: 'Shared links' }
   return { filter, place, depth: 0, scroll: 0 }
 }
@@ -34,7 +75,6 @@ function address({ filter, place }: Destination) {
     !place && filter.view === 'all' && !filter.source && !filter.shelf && !filter.query ? '#all' : ''
   if (place?.page === 'Sync dashboard') return '#sync'
   if (place?.page === 'News Map') hash = '#news-map'
-  if (place?.page === readerName) hash = '#reader'
   if (place?.page === 'Shared links') hash = '#shared'
   return location.pathname + location.search + hash
 }
@@ -47,13 +87,9 @@ export function replaceEntry(entry: Entry) {
 export function pushEntry(from: Entry, to: Destination): Entry {
   // Browser Back steps through articles. The reader's Back to list skips the whole run.
   const next: Entry = { ...to, depth: to.story ? from.depth + 1 : 0, scroll: 0 }
-  // Exit Reader returns through folder changes to the view that launched it.
-  // A tab opened directly at #reader has no such history entry.
-  if (to.place?.page === readerName) {
-    if (from.place?.page !== readerName) next.readerDepth = 1
-    else if (from.readerDepth) next.readerDepth = from.readerDepth + 1
-  }
   const same =
+    from.starred === next.starred &&
+    from.queryId === next.queryId &&
     from.story === to.story &&
     JSON.stringify(from.place) === JSON.stringify(to.place) &&
     JSON.stringify(from.filter) === JSON.stringify(to.filter)
